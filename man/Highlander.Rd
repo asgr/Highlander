@@ -17,7 +17,9 @@ Highlander(parm = NULL, Data, likefunc, likefunctype = NULL, liketype = NULL,
   CMAargs = list(control=list(maxit=Niters[1])),
   LDargs = list(control = list(abstol = 0.1), Iterations = Niters[2],
     Algorithm = Algorithm, Thinning = 1, Specs = Specs),
-  parm.names = NULL, keepall = FALSE, cores = 1L
+  parm.names = NULL, keepall = FALSE, cores = 1L,
+  Optimizer = c("CMA", "CMA+BOBYQA", "BOBYQA", "CMA+L-BFGS-B", "L-BFGS-B", "none"),
+  POLISHargs = list(control = list(maxeval = 5000, xtol_rel = 1e-8))
   )
 }
 %- maybe also 'usage' for other objects documented here.
@@ -106,6 +108,12 @@ Logical; if FALSE (default) then does nothing extra. If TRUE then: in serial mod
   \item{cores}{
 Positive integer scalar; number of CPU cores to use (default 1). When \option{cores} > 1, \code{Highlander} runs \option{cores} independent optimisation chains in parallel, each starting from a different random seed (\option{seed}, \option{seed}+1, ..., \option{seed}+\option{cores}-1), and returns the chain that achieved the highest LP. On Windows a PSOCK cluster is used (requires the \pkg{Highlander} package to be installed); on Unix-like systems (Linux, macOS) \code{parallel::mclapply} is used. Setting \option{cores} = 1 (the default) gives identical serial behaviour to previous versions and requires no special setup.
 }
+  \item{Optimizer}{
+Character scalar; selects the initial-phase optimisation strategy. One of \option{CMA} (default; legacy CMA-ES behaviour, unchanged), \option{CMA+BOBYQA} (CMA-ES global pass followed by a derivative-free local polish via \code{\link[nloptr]{bobyqa}}), \option{CMA+L-BFGS-B} (CMA-ES then a finite-difference quasi-Newton polish via \code{\link[stats]{optim}}), \option{BOBYQA} or \option{L-BFGS-B} (local optimiser only, no global pass; appropriate when the problem is known to be unimodal or a \code{\link{Lowlander}} pre-pass has removed distant basins), or \option{none} (skip the optimisation phase entirely and go straight to MCMC). CMA-ES converges slowly along ill-conditioned likelihood ridges near the optimum; on such problems a short local polish typically recovers the remaining few chi-squared units (and poorly determined parameters) at a fraction of the cost of longer CMA runs. The polish is only accepted when it strictly improves on the CMA objective; the unpolished point is retained in \code{CMA_last$par_unpolished} / \code{CMA_last$value_unpolished}, and polish details (evaluation count, convergence code) in \code{CMA_last$polish}. The \option{BOBYQA} variants require the suggested \pkg{nloptr} package. \option{Optimizer} and \option{POLISHargs} are forwarded to every chain in multicore mode.
+}
+  \item{POLISHargs}{
+List; control settings for the local polish. \code{control} is passed to \code{\link[nloptr]{bobyqa}} for the BOBYQA variants (default \code{list(maxeval = 5000, xtol_rel = 1e-8)}); for the L-BFGS-B variants \code{maxeval} is translated to \code{maxit} and \code{xtol_rel} dropped, with \code{factr = 1e-3} the default. Ignored when \option{Optimizer} is \option{CMA} or \option{none}.
+}
 }
 \details{
 \code{Highlander} is designed to find good global solutions to highly multi-modal likelihood problems. It does this by oscillating between genetic algorithm stages, and classical MCMC stages.
@@ -126,9 +134,9 @@ A list output containing:
 \item{parm}{Numeric vector; best \option{parm} of all iterations.}
 \item{LP}{Numeric scalar; best log-posterior of all iterations.}
 \item{diff}{Numeric scalar; LP difference between current best LP and last best LP (if large, might need more \option{optim_iters} and/or \option{Niters}).}
-\item{best}{Character scalar; optimisation type of the best solution found, one of 'CMA' / 'LD_Median' / 'LD_Mean'.}
+\item{best}{Character scalar; optimisation type of the best solution found: 'CMA', 'CMA+BOBYQA', 'CMA+L-BFGS-B', 'BOBYQA', 'L-BFGS-B', 'LD_Mode', 'LD_Median' or 'LD_Mean'.}
 \item{iteration}{Integer scalar; iteration number of best solution.}
-\item{CMA_last}{List; output of last CMA optimisation (see \code{\link[cmaeshpc]{cmaeshpc}}).}
+\item{CMA_last}{List; output of last initial-phase optimisation (see \code{\link[cmaeshpc]{cmaeshpc}}). When a local polish was accepted it additionally contains \code{polish} (list with \code{par}, \code{value}, \code{neval}, \code{type}, \code{convergence}), \code{par_unpolished} and \code{value_unpolished} (the CMA point before polishing).}
 \item{LD_last}{List; output of last MCMC optimisation (see \code{\link[LaplacesDemon]{LaplacesDemon}}).}
 \item{N}{Integer scalar; number of observations (approximately the degrees of freedom).}
 \item{RedChi2}{Numeric scalar; the approximate reduced Chi^2 of the fit (more for reference than use).}
@@ -190,6 +198,16 @@ highfit_prior = Highlander(parm=c(-1,2), Data=mock, likefunc=likefunc, liketype=
   prior=priorfunc, lower=c(-1e3,1), upper=c(1e3,1e3), parm.names=c('Mean', 'SD'))
 
 highfit_prior$parm
+
+# CMA-ES can converge slowly along ill-conditioned ridges. A local BOBYQA
+# polish after the CMA pass usually recovers the last few chi^2 units cheaply
+# (requires the suggested nloptr package):
+
+highfit_polish = Highlander(parm=c(-1,2), Data=mock, likefunc=likefunc, liketype='max',
+  lower=c(-1e3,1), upper=c(1e3,1e3), parm.names=c('Mean', 'SD'),
+  Optimizer='CMA+BOBYQA')
+
+highfit_polish$CMA_last$polish$neval
 
 \dontrun{
 # A Lowlander pre-pass finds in-bounds, plausible samples, and handing it to

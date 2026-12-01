@@ -7,7 +7,9 @@ Highlander=function(parm=NULL, Data, likefunc, likefunctype=NULL, liketype=NULL,
                     Specs=Specs_help(Algorithm, Data),
                     CMAargs=list(control=list(maxit=Niters[1])),
                     LDargs=list(control=list(abstol=0.1), Iterations=Niters[2], Algorithm=Algorithm,
-                    Thinning=1, Specs=Specs), parm.names=NULL, keepall=FALSE, cores=1L
+                    Thinning=1, Specs=Specs), parm.names=NULL, keepall=FALSE, cores=1L,
+                    Optimizer=c('CMA','CMA+BOBYQA','BOBYQA','CMA+L-BFGS-B','L-BFGS-B','none'),
+                    POLISHargs=list(control=list(maxeval=5000, xtol_rel=1e-8))
                     ){
 
   timestart = proc.time()[3] # start timer
@@ -47,6 +49,26 @@ Highlander=function(parm=NULL, Data, likefunc, likefunctype=NULL, liketype=NULL,
     stop("'cores' must be an integer >= 1.")
   }
 
+  # Optimizer selects the initial-phase global/local optimisation strategy:
+  # 'CMA' (legacy default), 'CMA+BOBYQA' / 'CMA+L-BFGS-B' (global pass then
+  # cheap local polish), 'BOBYQA' / 'L-BFGS-B' (local only), or 'none'.
+  # CMA-ES crawls along ill-conditioned ridges near the optimum; a local
+  # model-based polish finishes the job in a fraction of the evaluations.
+  Optimizer = match.arg(Optimizer)
+  if(Optimizer %in% c('BOBYQA','CMA+BOBYQA') &&
+     !requireNamespace('nloptr', quietly=TRUE)){
+    stop("Optimizer = '", Optimizer, "' requires the 'nloptr' package. Install it with install.packages('nloptr') or use Optimizer = 'CMA'.")
+  }
+  use_CMA = Optimizer %in% c('CMA','CMA+BOBYQA','CMA+L-BFGS-B')
+  use_polish = Optimizer %in% c('CMA+BOBYQA','CMA+L-BFGS-B')
+  use_local = Optimizer %in% c('BOBYQA','L-BFGS-B')
+  if(Optimizer == 'none' && Niters[1] > 0){
+    message("Optimizer = 'none': skipping the optimisation phase (Niters[1] ignored).")
+  }
+  # The optim phase runs when Niters[1] > 0, except local-only modes which run
+  # once regardless (their budget lives in POLISHargs, not Niters[1]).
+  run_optim_phase = (Niters[1] > 0 && Optimizer != 'none') || use_local
+
   # Parallel dispatch: run `cores` independent Highlander chains with staggered seeds
   # and return the best result (highest LP). Uses mclapply on Unix/macOS and a PSOCK
   # cluster on Windows so it is safe across all platforms.
@@ -65,7 +87,7 @@ Highlander=function(parm=NULL, Data, likefunc, likefunctype=NULL, liketype=NULL,
       updateintervals=updateintervals, applyconstraints=applyconstraints, dynlim=dynlim,
       ablim=ablim, optim_iters=optim_iters, Niters=Niters, NfinalMCMC=NfinalMCMC,
       walltime=walltime, CMAargs=CMAargs, parm.names=parm.names,
-      keepall=keepall, cores=1L
+      keepall=keepall, cores=1L, Optimizer=Optimizer, POLISHargs=POLISHargs
     )
     # Algorithm must be forwarded explicitly now. Previously the whole default
     # LDargs was passed down and carried Algorithm (and Specs) inside it, which
@@ -411,7 +433,7 @@ Highlander=function(parm=NULL, Data, likefunc, likefunctype=NULL, liketype=NULL,
     time=(proc.time()[3] - timestart)/60
     if(time > walltime){break}
 
-    if(Niters[1] > 0){
+    if(run_optim_phase && use_CMA){
       tempsafe = try(
         do.call('cmaeshpc', c(list(par=parm_out, fn=CMAfunc, Data=quote(DataCMA), lower=lower,
              upper=upper), CMAargs))
@@ -445,7 +467,41 @@ Highlander=function(parm=NULL, Data, likefunc, likefunctype=NULL, liketype=NULL,
           }
         }
       }
+    }else if(run_optim_phase && Optimizer != 'CMA'){
+      # Local-only or 'none': no global pass. Local-only asserts the problem is
+      # unimodal-ish (or a Lowlander box has already removed the far basins).
+      CMA_out = list(value = Inf, par = parm_out)
+    }
 
+    if(run_optim_phase && (use_polish || use_local)){
+      polish_start = if(use_polish && is.finite(CMA_out[['value']])) CMA_out[['par']] else parm_out
+      polish_type = if(Optimizer %in% c('CMA+BOBYQA','BOBYQA')) 'BOBYQA' else 'L-BFGS-B'
+      POLISH_out = .polish_optim(polish_start, CMAfunc, DataCMA, lower, upper,
+                                 type = polish_type, POLISHargs = POLISHargs)
+      if(!is.null(POLISH_out)){
+        # Only accept the polish if it genuinely improves on the start point;
+        # local methods can stall or wander on rough surfaces.
+        start_val = if(use_polish) CMA_out[['value']] else CMAfunc(polish_start, DataCMA)
+        if(is.finite(POLISH_out$value) && POLISH_out$value < start_val){
+          if(use_polish){
+            CMA_out$par_unpolished = CMA_out[['par']]
+            CMA_out$value_unpolished = CMA_out[['value']]
+          }
+          CMA_out[['par']] = POLISH_out$par
+          CMA_out[['value']] = POLISH_out$value
+          CMA_out$polish = POLISH_out
+          message(polish_type, ' polish ', i, ': ', round(-POLISH_out$value, 3),
+                  ' (', POLISH_out$neval, ' evals)')
+        }else if(use_local){
+          # Keep the evaluated start so the run still has a finite best point.
+          CMA_out[['value']] = start_val
+        }
+      }else if(use_local){
+        CMA_out[['value']] = CMAfunc(polish_start, DataCMA)
+      }
+    }
+
+    if(run_optim_phase && Optimizer != 'none'){
       if(is.finite(CMA_out[['value']])){
         if(updateintervals){
           # create new limits based on CMA
@@ -477,21 +533,23 @@ Highlander=function(parm=NULL, Data, likefunc, likefunctype=NULL, liketype=NULL,
         CMA_all = c(CMA_all, list(CMA_out))
       }
 
+      opt_label = if(use_local) Optimizer else
+        if(!is.null(CMA_out$polish)) paste0('CMA+', CMA_out$polish$type) else 'CMA'
       if(i==1){
         diff = NA
         LP_out = -CMA_out[['value']]
         parm_out = CMA_out[['par']]
-        best = 'CMA'
+        best = opt_label
         iteration = i
-        message('CMA ',i,': ',round(LP_out,3), ' ', paste(round(parm_out,3),collapse = ' '))
+        message(opt_label,' ',i,': ',round(LP_out,3), ' ', paste(round(parm_out,3),collapse = ' '))
       }else{
         if(LP_out < -CMA_out[['value']]){ #this means new CMA is larger LP and preferred
           diff = abs(LP_out - -CMA_out[['value']])
           LP_out = -CMA_out[['value']]
           parm_out = CMA_out[['par']]
-          best = 'CMA'
+          best = opt_label
           iteration = i
-          message('CMA ',i,': ',round(LP_out,3), ' ', paste(round(parm_out,3),collapse = ' '))
+          message(opt_label,' ',i,': ',round(LP_out,3), ' ', paste(round(parm_out,3),collapse = ' '))
         }
       }
     }
@@ -586,6 +644,64 @@ Highlander=function(parm=NULL, Data, likefunc, likefunctype=NULL, liketype=NULL,
   return(invisible(list(parm=parm_out, LP=LP_out, diff=diff, best=best, iteration=iteration,
                         CMA_last=CMA_out, LD_last=LD_out, N = DataLD[['N']], RedChi2 = RedChi2, call=call, date=date,
                         time=time, CMA_all=CMA_all, LD_all=LD_all)))
+}
+
+.polish_optim=function(parm, fn, Data, lower, upper, type='BOBYQA',
+                       POLISHargs=list(control=list(maxeval=5000, xtol_rel=1e-8))){
+  # Local model-based polish of a (typically CMA-found) optimum. Returns
+  # list(par, value, neval, type) in the same minimisation convention as
+  # cmaeshpc, or NULL on failure (the caller keeps the unpolished point).
+  # Non-finite objective values are mapped to a large finite penalty: physical
+  # likelihoods are often undefined outside a narrow region, and both BOBYQA
+  # and L-BFGS-B need finite returns everywhere they probe.
+  penalty = 1e12
+  neval = 0L
+  f = function(x){
+    neval <<- neval + 1L
+    v = try(fn(x, Data), silent=TRUE)
+    if(inherits(v, 'try-error') || length(v) != 1 || !is.finite(v)) penalty else v
+  }
+  parm = pmin(pmax(unname(parm), lower), upper)
+  out = NULL
+  if(type == 'BOBYQA'){
+    ctrl = list(maxeval=5000, xtol_rel=1e-8)
+    if(!is.null(POLISHargs$control)){
+      ctrl[names(POLISHargs$control)] = POLISHargs$control
+    }
+    fit = try(nloptr::bobyqa(parm, f, lower=lower, upper=upper, control=ctrl),
+              silent=TRUE)
+    if(!inherits(fit, 'try-error') && is.finite(fit$value) && fit$value < penalty){
+      out = list(par=fit$par, value=fit$value, neval=neval, type='BOBYQA',
+                 convergence=fit$convergence, message=fit$message)
+    }
+  }else if(type == 'L-BFGS-B'){
+    ctrl = list(maxit=2000, factr=1e-3)
+    if(!is.null(POLISHargs$control)){
+      # accept either optim-style control or translate nloptr-style maxeval
+      pc = POLISHargs$control
+      if(!is.null(pc$maxeval) && is.null(pc$maxit)){pc$maxit = pc$maxeval; pc$maxeval = NULL}
+      pc$xtol_rel = NULL
+      ctrl[names(pc)] = pc
+    }
+    fit = try(stats::optim(parm, f, method='L-BFGS-B', lower=lower, upper=upper,
+                           control=ctrl), silent=TRUE)
+    if(!inherits(fit, 'try-error') && is.finite(fit$value) && fit$value < penalty){
+      out = list(par=fit$par, value=fit$value, neval=neval, type='L-BFGS-B',
+                 convergence=fit$convergence, message=fit$message)
+    }
+  }else{
+    stop("Unknown polish type: ", type)
+  }
+  if(!is.null(out)){
+    # Guard against penalty-contaminated returns (e.g. optimum at a point where
+    # the true objective is undefined): re-evaluate raw.
+    v_raw = try(fn(out$par, Data), silent=TRUE)
+    if(inherits(v_raw, 'try-error') || !is.finite(v_raw)){
+      return(NULL)
+    }
+    out$value = v_raw
+  }
+  return(out)
 }
 
 .convert_CMA2CMA=function(parm, Data, likefunc, liketype='min', prior=NULL){
