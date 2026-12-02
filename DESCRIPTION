@@ -9,7 +9,7 @@ Description: There Can be Only One! Finds the highest points in log-likelihood s
 License: LGPL-3
 Imports: LaplacesDemon, cmaeshpc, parallel, numDeriv, ParmOff
 Suggests: knitr, magicaxis, ProSpect, ProSpectData, celestial, foreach, rmarkdown, lhs,
-    nloptr, testthat (>= 3.0.0)
+    nloptr, ggplot2, testthat (>= 3.0.0)
 Remotes:
   asgr/cmaeshpc,
   asgr/LaplacesDemon,
