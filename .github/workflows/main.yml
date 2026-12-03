@@ -51,6 +51,7 @@ jobs:
             any::celestial,
             any::foreach,
             any::knitr,
+            any::ggplot2,
             any::rmarkdown,
             any::lhs,
             any::ParmOff,
