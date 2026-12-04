@@ -48,6 +48,9 @@ Integer scalar; the number of MCMC iterations that will be passed to
 array for \option{DEMC}, which must have
 \code{floor(Iterations/Thinning) + 1} rows. If \code{NULL}, DEMC's \option{Z} is
 left as \code{NULL} (and \code{LaplacesDemon} generates it) with a message.
+Also sets the start of adaptation (\option{Adaptive}) for the adaptive
+Metropolis family (\option{AM}, \option{AMM}, \option{DRAM}, \option{INCA});
+see Details.
 }
   \item{Thinning}{
 Integer scalar; the thinning interval corresponding to \option{Iterations}, used
@@ -67,6 +70,20 @@ the user to supply all \code{Specs} values (e.g. \option{AIES},
 values is returned and a message is printed advising the user of what must
 be filled in. The algorithms \option{DRM} and \option{RDMH} do not use a
 \code{Specs} argument, so \code{NULL} is returned.
+
+\subsection{Adaptive Metropolis start}{
+For \option{AM}, \option{AMM}, \option{DRAM} and \option{INCA},
+\code{LaplacesDemon} disables adaptation entirely whenever
+\code{Specs$Adaptive} exceeds the run length (it is clamped to
+\code{Iterations + 1}). A fixed \code{Adaptive = 1000} therefore froze these
+samplers at short budgets such as \code{Highlander}'s default
+\code{Niters[2] = 100}: the chain never learned the posterior covariance and
+crawled on an isotropic proposal. \code{Specs_help} now sets
+\code{Adaptive = floor(Iterations/2)} (mirroring \code{LaplacesDemon}'s own
+default) so adaptation begins halfway through whatever run length is used.
+When \code{Iterations} is \code{NULL} the historical \code{Adaptive = 1000} is
+returned. Override via \code{Specs_help('DRAM', Iterations = N, Adaptive = ...)}.
+}
 
 \subsection{Seeding from Lowlander}{
 When \code{Specs$Z} (or \code{SIV}, \code{mu}, \code{Grid}) is left \code{NULL},
