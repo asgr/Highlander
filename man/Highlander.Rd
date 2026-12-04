@@ -203,11 +203,13 @@ highfit_prior$parm
 # polish after the CMA pass usually recovers the last few chi^2 units cheaply
 # (requires the suggested nloptr package):
 
-highfit_polish = Highlander(parm=c(-1,2), Data=mock, likefunc=likefunc, liketype='max',
-  lower=c(-1e3,1), upper=c(1e3,1e3), parm.names=c('Mean', 'SD'),
-  Optimizer='CMA+BOBYQA')
+if(requireNamespace("nloptr", quietly=TRUE)){
+  highfit_polish = Highlander(parm=c(-1,2), Data=mock, likefunc=likefunc, liketype='max',
+    lower=c(-1e3,1), upper=c(1e3,1e3), parm.names=c('Mean', 'SD'),
+    Optimizer='CMA+BOBYQA')
 
-highfit_polish$CMA_last$polish$neval
+  highfit_polish$CMA_last$polish$neval
+}
 
 \dontrun{
 # A Lowlander pre-pass finds in-bounds, plausible samples, and handing it to

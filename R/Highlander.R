@@ -475,13 +475,20 @@ Highlander=function(parm=NULL, Data, likefunc, likefunctype=NULL, liketype=NULL,
 
     if(run_optim_phase && (use_polish || use_local)){
       polish_start = if(use_polish && is.finite(CMA_out[['value']])) CMA_out[['par']] else parm_out
+      polish_start = pmin(pmax(polish_start, lower), upper)
+      if(!is.null(parm.names)){names(polish_start) = parm.names}
       polish_type = if(Optimizer %in% c('CMA+BOBYQA','BOBYQA')) 'BOBYQA' else 'L-BFGS-B'
       POLISH_out = .polish_optim(polish_start, CMAfunc, DataCMA, lower, upper,
                                  type = polish_type, POLISHargs = POLISHargs)
       if(!is.null(POLISH_out)){
         # Only accept the polish if it genuinely improves on the start point;
         # local methods can stall or wander on rough surfaces.
-        start_val = if(use_polish) CMA_out[['value']] else CMAfunc(polish_start, DataCMA)
+        start_val = if(use_polish) CMA_out[['value']] else
+          try(CMAfunc(polish_start, DataCMA), silent=TRUE)
+        if(inherits(start_val, 'try-error') || length(start_val) != 1 ||
+           !is.numeric(start_val) || !is.finite(start_val)){
+          start_val = Inf
+        }
         if(is.finite(POLISH_out$value) && POLISH_out$value < start_val){
           if(use_polish){
             CMA_out$par_unpolished = CMA_out[['par']]
@@ -497,7 +504,12 @@ Highlander=function(parm=NULL, Data, likefunc, likefunctype=NULL, liketype=NULL,
           CMA_out[['value']] = start_val
         }
       }else if(use_local){
-        CMA_out[['value']] = CMAfunc(polish_start, DataCMA)
+        start_val = try(CMAfunc(polish_start, DataCMA), silent=TRUE)
+        if(inherits(start_val, 'try-error') || length(start_val) != 1 ||
+           !is.numeric(start_val) || !is.finite(start_val)){
+          start_val = Inf
+        }
+        CMA_out[['value']] = start_val
       }
     }
 
@@ -651,17 +663,28 @@ Highlander=function(parm=NULL, Data, likefunc, likefunctype=NULL, liketype=NULL,
   # Local model-based polish of a (typically CMA-found) optimum. Returns
   # list(par, value, neval, type) in the same minimisation convention as
   # cmaeshpc, or NULL on failure (the caller keeps the unpolished point).
-  # Non-finite objective values are mapped to a large finite penalty: physical
-  # likelihoods are often undefined outside a narrow region, and both BOBYQA
-  # and L-BFGS-B need finite returns everywhere they probe.
-  penalty = 1e12
+  # Non-finite objective values are mapped to a finite, objective-scaled
+  # penalty: physical likelihoods are often undefined outside a narrow region,
+  # and both BOBYQA and L-BFGS-B need finite returns everywhere they probe.
+  parm_names = names(parm)
+  parm = pmin(pmax(parm, lower), upper)
+  names(parm) = parm_names
+  start_value = try(fn(parm, Data), silent=TRUE)
+  if(inherits(start_value, 'try-error') || length(start_value) != 1 ||
+     !is.numeric(start_value) || !is.finite(start_value)){
+    start_value = NA_real_
+  }
+  scale = if(is.finite(start_value)) max(1, abs(start_value)) else 1e12
+  penalty = if(scale > .Machine$double.xmax / 1e6) .Machine$double.xmax else
+    max(1e12, scale * 1e6)
   neval = 0L
   f = function(x){
     neval <<- neval + 1L
+    names(x) = parm_names
     v = try(fn(x, Data), silent=TRUE)
-    if(inherits(v, 'try-error') || length(v) != 1 || !is.finite(v)) penalty else v
+    if(inherits(v, 'try-error') || length(v) != 1 || !is.numeric(v) ||
+       !is.finite(v)) penalty else v
   }
-  parm = pmin(pmax(unname(parm), lower), upper)
   out = NULL
   if(type == 'BOBYQA'){
     ctrl = list(maxeval=5000, xtol_rel=1e-8)
@@ -670,7 +693,7 @@ Highlander=function(parm=NULL, Data, likefunc, likefunctype=NULL, liketype=NULL,
     }
     fit = try(nloptr::bobyqa(parm, f, lower=lower, upper=upper, control=ctrl),
               silent=TRUE)
-    if(!inherits(fit, 'try-error') && is.finite(fit$value) && fit$value < penalty){
+    if(!inherits(fit, 'try-error') && is.finite(fit$value)){
       out = list(par=fit$par, value=fit$value, neval=neval, type='BOBYQA',
                  convergence=fit$convergence, message=fit$message)
     }
@@ -685,7 +708,7 @@ Highlander=function(parm=NULL, Data, likefunc, likefunctype=NULL, liketype=NULL,
     }
     fit = try(stats::optim(parm, f, method='L-BFGS-B', lower=lower, upper=upper,
                            control=ctrl), silent=TRUE)
-    if(!inherits(fit, 'try-error') && is.finite(fit$value) && fit$value < penalty){
+    if(!inherits(fit, 'try-error') && is.finite(fit$value)){
       out = list(par=fit$par, value=fit$value, neval=neval, type='L-BFGS-B',
                  convergence=fit$convergence, message=fit$message)
     }
@@ -693,6 +716,7 @@ Highlander=function(parm=NULL, Data, likefunc, likefunctype=NULL, liketype=NULL,
     stop("Unknown polish type: ", type)
   }
   if(!is.null(out)){
+    names(out$par) = parm_names
     # Guard against penalty-contaminated returns (e.g. optimum at a point where
     # the true objective is undefined): re-evaluate raw.
     v_raw = try(fn(out$par, Data), silent=TRUE)

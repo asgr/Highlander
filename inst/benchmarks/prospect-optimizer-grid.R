@@ -1,7 +1,7 @@
 # Thorough ProSpect Optimizer grid: realistic noisy SED models x starting
 # points x Optimizer variants. Slow (~hours); run detached, e.g.:
 #   nohup Rscript inst/benchmarks/prospect-optimizer-grid.R > grid.log 2>&1 &
-# Results cached per cell in $HIGHLANDER_GRID_DIR (default tempdir-based path).
+# Results cached per cell in $HIGHLANDER_GRID_DIR (default persistent user data path).
 #
 # Design:
 # - 3 noise realisations (10% flux errors) of the snorm_trunc mock galaxy
@@ -22,7 +22,8 @@ suppressMessages({
 })
 
 grid_dir <- Sys.getenv("HIGHLANDER_GRID_DIR",
-                       file.path(tempdir(), "highlander-optimizer-grid"))
+                       file.path(tools::R_user_dir("Highlander", "data"),
+                                 "highlander-optimizer-grid"))
 dir.create(grid_dir, recursive = TRUE, showWarnings = FALSE)
 cat("grid dir:", grid_dir, "\n")
 
@@ -123,6 +124,7 @@ for (ns in noise_seeds) {
 
 # Summary
 files <- list.files(grid_dir, pattern = "\\.rds$", full.names = TRUE)
+files <- files[basename(files) != "summary.rds"]
 rows <- lapply(files, function(f) {
   r <- readRDS(f)
   if (!is.null(r$error)) return(NULL)

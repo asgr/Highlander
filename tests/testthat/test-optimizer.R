@@ -44,6 +44,40 @@ test_that(".polish_optim handles non-finite objectives via penalty", {
   expect_equal(out$par, c(2, -1), tolerance = 1e-4)
 })
 
+test_that(".polish_optim accepts valid objectives above the penalty scale", {
+  f <- function(x, D) 2e12 + 1e6 * sum((x - c(2, -1))^2)
+  out <- Highlander:::.polish_optim(c(0, 0), f, bowl_data, bowl_lo, bowl_hi,
+                                    type = "L-BFGS-B")
+  expect_type(out, "list")
+  expect_equal(out$par, c(2, -1), tolerance = 1e-4)
+  expect_equal(out$value, 2e12, tolerance = 1e-3)
+})
+
+test_that(".polish_optim BOBYQA accepts valid objectives above the penalty scale", {
+  skip_if_not_installed("nloptr")
+  f <- function(x, D) 2e12 + 1e6 * sum((x - c(2, -1))^2)
+  out <- Highlander:::.polish_optim(c(0, 0), f, bowl_data, bowl_lo, bowl_hi,
+                                    type = "BOBYQA")
+  expect_type(out, "list")
+  expect_equal(out$par, c(2, -1), tolerance = 1e-4)
+  expect_equal(out$value, 2e12, tolerance = 1e-3)
+})
+
+test_that(".polish_optim preserves parameter names for callbacks and results", {
+  seen_names <- character()
+  f <- function(x, D) {
+    seen_names <<- c(seen_names, names(x))
+    (x["mu"] - 2)^2
+  }
+  out <- Highlander:::.polish_optim(
+    c(mu = 0), f, bowl_data, c(mu = -5), c(mu = 5), type = "L-BFGS-B"
+  )
+  expect_true(length(seen_names) > 0)
+  expect_true(all(seen_names == "mu"))
+  expect_named(out$par, "mu")
+  expect_equal(unname(out$par), 2, tolerance = 1e-4)
+})
+
 test_that(".polish_optim returns NULL when the objective errors everywhere", {
   skip_if_not_installed("nloptr")
   f <- function(x, D) stop("broken")
@@ -120,6 +154,38 @@ test_that("Optimizer = 'L-BFGS-B' local-only mode works", {
                     Optimizer = "L-BFGS-B")
   expect_equal(fit$parm, c(2, -1), tolerance = 1e-4)
   expect_equal(fit$best, "L-BFGS-B")
+})
+
+test_that("local-only optimization evaluates the clamped start", {
+  f <- function(x, D) (x - 2)^2
+  fit <- Highlander(parm = 2, Data = bowl_data, likefunc = f,
+                    liketype = "min", lower = 0, upper = 1,
+                    Niters = c(0, 0), optim_iters = 1, seed = 4127,
+                    Optimizer = "L-BFGS-B")
+  expect_equal(fit$parm, 1)
+  expect_equal(fit$LP, -1)
+})
+
+test_that("local-only optimization safely handles invalid baselines", {
+  f <- function(x, D) {
+    if (x == 0) return(NA_real_)
+    (x - 0.5)^2
+  }
+  fit <- Highlander(parm = 0, Data = bowl_data, likefunc = f,
+                    likefunctype = "CMA", liketype = "min",
+                    lower = -1, upper = 1, Niters = c(0, 0),
+                    optim_iters = 1, seed = 4127, Optimizer = "L-BFGS-B")
+  expect_true(is.finite(fit$LP))
+  expect_equal(fit$parm, 0.5, tolerance = 1e-4)
+})
+
+test_that("local-only optimization safely handles failed fallback evaluations", {
+  f <- function(x, D) stop("broken")
+  fit <- Highlander(parm = 0, Data = bowl_data, likefunc = f,
+                    likefunctype = "CMA", liketype = "min",
+                    lower = -1, upper = 1, Niters = c(0, 0),
+                    optim_iters = 1, seed = 4127, Optimizer = "L-BFGS-B")
+  expect_equal(fit$LP, -Inf)
 })
 
 test_that("Optimizer = 'none' skips the optim phase entirely", {

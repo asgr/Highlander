@@ -10,7 +10,8 @@ suppressMessages({
 })
 
 grid_dir <- Sys.getenv("HIGHLANDER_PF_DIR",
-                       file.path(tempdir(), "highlander-pf-grid"))
+                       file.path(tools::R_user_dir("Highlander", "data"),
+                                 "highlander-pf-grid"))
 dir.create(grid_dir, recursive = TRUE, showWarnings = FALSE)
 cat("grid dir:", grid_dir, "\n")
 
