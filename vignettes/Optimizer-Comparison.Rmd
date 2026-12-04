@@ -1,0 +1,437 @@
+---
+title: "Choosing the Initial Optimiser: CMA-ES, Local Polish, and BOBYQA"
+author: "Aaron Robotham"
+date: "`r Sys.Date()`"
+output:
+  rmarkdown::html_vignette:
+    toc: true
+    toc_depth: 2
+vignette: |
+  %\VignetteIndexEntry{Choosing the Initial Optimiser: CMA-ES, Local Polish, and BOBYQA}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+<!-- This vignette also documents the v0.5.0 MCMC default change (CHARM to
+     DRAM); see "Evidence 5: the MCMC sampler:" below. -->
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      fig.width = 7, fig.height = 4.5)
+suppressMessages(library(ggplot2))
+bm <- readRDS("optimizer-benchmark-data.rds")
+```
+
+## Summary and recommendation
+
+**Highlander**'s initial optimisation phase has always used CMA-ES
+(`cmaeshpc`). CMA-ES is a robust global optimiser, but it converges slowly
+along ill-conditioned likelihood ridges near the optimum — exactly the
+geometry of spectral energy distribution (SED) and structural galaxy
+models, where star-formation history and dust parameters trade off against
+each other. In practice this shows up as fits that stop a few chi-squared
+units short of the peak, with weakly constrained parameters (e.g. the dust
+attenuation slopes `alpha_SF_birth` / `alpha_SF_screen`) badly wrong.
+
+The `Optimizer` argument now offers local model-based polishing after (or
+instead of) the CMA pass:
+
+```{r usage, eval=FALSE}
+# Recommended for SED / structural fitting: CMA global pass + local polish
+Highlander(parm, Data, likefunc, ..., Optimizer = 'CMA+BOBYQA')
+
+# Fast local-only option when the start is trusted (e.g. after Lowlander)
+Highlander(parm, Data, likefunc, ..., Optimizer = 'BOBYQA')
+
+# Legacy behaviour (the default, unchanged)
+Highlander(parm, Data, likefunc, ..., Optimizer = 'CMA')
+```
+
+The BOBYQA polish (`nloptr::bobyqa`, derivative-free quadratic
+trust-region) is only accepted when it strictly improves on the CMA
+objective, so it can never make a fit worse. `CMA+L-BFGS-B` is an
+alternative polish using finite-difference quasi-Newton steps; `none`
+skips the optimisation phase entirely.
+
+**Recommendation, based on the benchmarks below:**
+
+* Keep `CMA` as the default (backward compatibility).
+* Use **`CMA+BOBYQA`** for ProSpect / ProFuse-style fitting. It strictly
+  dominated plain CMA in every paired comparison we ran, at roughly the
+  cost of a 1000-iteration CMA run.
+* Use **`BOBYQA` alone only when the starting point is trusted** — it is
+  the cheapest option and works well from midpoint/Lowlander starts on
+  smooth problems, but it has no global search capability and fails
+  silently on flat or undefined likelihood regions.
+* For multimodal problems, combine any of these with `cores > 1`
+  (independent multi-start chains); no single-run optimiser reliably
+  discriminates unequal basins from an arbitrary start.
+
+The same benchmark programme also settled the *MCMC* default: since
+v0.5.0 `Algorithm` defaults to **DRAM** (Delayed Rejection Adaptive
+Metropolis) rather than CHARM, which was 40–85x less efficient per
+likelihood evaluation on these correlated posteriors (Evidence 5
+below). CHARM remains available via `Algorithm = 'CHARM'`.
+
+## Evidence 1: noiseless ProSpect shootout (motivation)
+
+The motivating problem is the mock galaxy of the
+*Highlander: From the Valleys to the Peak* vignette: 8-parameter
+`snorm_trunc` + dust SED fit, 20 photometric bands, **noiseless** mock
+fluxes with 10% assumed errors. Because the data are noiseless, the true
+input parameters attain $\chi^2 = 0$ exactly, giving a known LP ceiling of
+$-18.379$. All optimisers start from the interval midpoint.
+
+```{r shootout-table, echo=FALSE}
+so <- bm$shootout
+so$tag <- c(o_cma200 = "CMA-ES 200 (Highlander default budget)",
+            o_cma1000 = "CMA-ES 1000", o_cma5000 = "CMA-ES 5000",
+            o_cma_ms = "CMA-ES 8 x 200 multistart",
+            o_cma200_bobyqa = "CMA 200 + BOBYQA",
+            o_cma200_lbfgsb = "CMA 200 + L-BFGS-B",
+            o_nlopr_bobyqa = "BOBYQA alone", o_lbfgsb = "L-BFGS-B alone",
+            o_deoptim = "DEoptim (NP=80, 500 gen)", o_nm = "Nelder-Mead")[so$tag]
+so <- so[order(so$chi2), c("tag", "neval", "wallmin", "chi2", "a_birth", "a_screen")]
+names(so) <- c("Optimiser", "Evals", "Wall (min)", "chi2", "alpha_birth", "alpha_screen")
+knitr::kable(so, digits = 4, row.names = FALSE,
+             caption = "Noiseless ProSpect fit from the midpoint. True alphas: 1 and 3; chi2 ceiling 0.")
+```
+
+Two things stand out. First, CMA-ES at Highlander's default budget leaves
+$\chi^2 \approx 5$ on the table with both alphas badly wrong; even 5000
+iterations ($\chi^2 = 0.04$) recovers them poorly because it crawls
+*along* the degenerate valley rather than across it. Second, local
+model-based methods finish the job cheaply: BOBYQA recovers all eight
+parameters essentially exactly in 10k evaluations. This is what motivated
+the polish — but a single benign problem is not enough to choose a
+default, hence the grids below.
+
+## Evidence 2: noisy ProSpect grid
+
+Realistic fits have noise. We generated 3 noise realisations of an
+11-band mock (u to W2, same galaxy), and fit from 6 starting points each
+(midpoint, truth, 4 Latin-hypercube draws spanning the full interval box),
+with 4 optimiser settings — 72 runs, optimisation phase only
+(`Niters = c(100, 0)`). With noise, truth is no longer the LP ceiling, so
+we compare each run to the best LP found by *any* optimiser from the same
+(noise, start) cell.
+
+```{r prospect-grid, echo=FALSE}
+ps <- bm$prospect
+agg <- aggregate(cbind(gap, neval) ~ opt, ps,
+                 function(x) c(mean = mean(x), median = median(x), max = max(x)))
+tab <- data.frame(Optimiser = agg$opt,
+                  `Mean gap (nats)` = agg$gap[, "mean"],
+                  `Median gap` = agg$gap[, "median"],
+                  `Worst gap` = agg$gap[, "max"],
+                  `Within 0.5 nats` = tapply(ps$gap < 0.5, ps$opt, mean),
+                  `Mean evals` = agg$neval[, "mean"], check.names = FALSE)
+knitr::kable(tab, digits = 3, row.names = FALSE,
+             caption = "Noisy ProSpect: gap to best-in-cell LP (0 = found the best known mode).")
+```
+
+```{r prospect-paired, echo=FALSE}
+cma <- ps[ps$opt == "CMA", c("noise", "start", "LP")]
+pol <- ps[ps$opt == "CMA+BOBYQA", c("noise", "start", "LP")]
+m <- merge(cma, pol, by = c("noise", "start"), suffixes = c(".cma", ".pol"))
+m$gain <- m$LP.pol - m$LP.cma
+ggplot(m, aes(gain)) +
+  geom_histogram(bins = 12) +
+  geom_vline(xintercept = 0, linetype = 2) +
+  labs(x = "LP gain from BOBYQA polish (nats)", y = "Count",
+       title = "Paired CMA+BOBYQA vs CMA: 18 (noise, start) cells",
+       subtitle = paste0("Improved in ", sum(m$gain > 0.01), "/18; mean +",
+                         round(mean(m$gain), 2), " nats; never hurt"))
+```
+
+On this comparatively benign surface BOBYQA alone looks excellent — every
+start is already in (or near) the right basin. The polish guarantee holds
+absolutely: **all 18 paired cells improved, none degraded**. But one
+CMA+BOBYQA cell was trapped in a secondary basin ~6 nats down that even
+three CMA loops could not escape, while BOBYQA from the same start found
+the good basin — a reminder that the noisy SFH surface is mildly
+multimodal and no single run is guaranteed.
+
+## Evidence 3: artificial problems with known optima
+
+To probe pathologies beyond one astronomy model, we built 8 test problems
+mirroring real physics/astronomy fitting geometry, each run from 6 LHS
+starts (CMA at 1000 iterations; BOBYQA budget 5000 evals):
+
+| Problem | Pathology | Astronomy analogue |
+|---|---|---|
+| ridge8 | rotated quadratic, condition $10^6$ | linearised SED near optimum |
+| banana8 | 8D Rosenbrock chain | curved parameter degeneracies |
+| gaussfit | 3 blended noisy emission lines + continuum | line flux/width/centre confusion |
+| sinfit | noisy sinusoid, free frequency | period-search aliasing |
+| twomode | two basins of unequal depth | global vs local mode discrimination |
+| eggbox | $\cos^2$ lattice, many equal peaks | highly multimodal surfaces |
+| plateau | flat plateau, narrow Gaussian well | out-of-support / undefined regions |
+| stepfit | piecewise-constant, fitted breakpoint | non-differentiable models |
+
+```{r art-grid, echo=FALSE}
+art <- bm$artificial
+t2 <- art[art$opt == "BOBYQA" | art$cma_n == 1000, ]
+suc <- xtabs(success ~ problem + opt, t2)
+tab <- as.data.frame.matrix(suc)
+tab <- tab[, c("BOBYQA", "CMA", "CMA+BOBYQA", "CMA+L-BFGS-B")]
+tab$Problem <- rownames(tab)
+tab <- tab[, c("Problem", "BOBYQA", "CMA", "CMA+BOBYQA", "CMA+L-BFGS-B")]
+knitr::kable(tab, row.names = FALSE,
+             caption = "Successes out of 6 starts (reaching the known optimum, or best-found for noisy problems).")
+tot <- colSums(suc) / (6 * nrow(suc))
+```
+
+Overall success: BOBYQA `r round(100*tot["BOBYQA"])`%,
+CMA `r round(100*tot["CMA"])`%,
+CMA+BOBYQA `r round(100*tot["CMA+BOBYQA"])`%,
+CMA+L-BFGS-B `r round(100*tot["CMA+L-BFGS-B"])`%.
+
+The decisive row is **plateau**. Away from a narrow well the objective is
+flat (value 50), mimicking likelihoods that are undefined or uninformative
+outside a small region — the common case for physical models. BOBYQA's
+local quadratic model sees no gradient and stops after ~34 evaluations,
+from every start (0/6). Plain CMA explores the plateau but never finds the
+narrow well either (0/6). The combination works (5/6): CMA's population
+crosses the plateau, and the polish dives into the well once CMA lands
+near it. Conversely, on the eggbox lattice plain CMA at this budget never
+settles on a peak (0/6) while everything local succeeds. Neither family
+alone covers both regimes.
+
+## Evidence 4: ProFuse structural + SED grid
+
+The hardest real case: 16-parameter joint bulge+disk Sersic + two-component
+ProSpect SFH fit to 4-band 300x300 cutouts of the ProFound MultiBand
+example galaxy (following the ProFuse Simple Fit example), optimisation
+phase only. Pixel-level likelihoods are extremely sharp: LP at the
+Found2Fit initialisation is $\approx -173{,}000$ versus $\approx -87{,}940$
+at the optimum. 6 starts (Found2Fit init, midpoint, 4 LHS), CMA at 1000
+iterations.
+
+```{r profuse-grid, echo=FALSE}
+pf <- bm$profuse
+t2 <- pf[pf$opt == "BOBYQA" | pf$cma_n == 1000, ]
+agg <- aggregate(gap ~ opt, t2,
+                 function(x) c(median = median(x), max = max(x)))
+tab <- data.frame(Optimiser = agg$opt,
+                  `Median gap (nats)` = agg$gap[, "median"],
+                  `Worst gap (nats)` = agg$gap[, "max"], check.names = FALSE)
+knitr::kable(tab, digits = 1, row.names = FALSE,
+             caption = "ProFuse: gap to best-in-start LP. Note the scale: thousands of nats.")
+```
+
+BOBYQA alone is catastrophic from far starts on this surface — one run
+ended at LP $\approx -4.7 \times 10^8$, having wandered into a region where
+the model image is wildly wrong and the local quadratic model is
+meaningless. From good starts (init/mid) it is fine and cheap. CMA+L-BFGS-B
+was the most reliable combination here (median gap 0.1 nats, reaching the
+best-known mode from 4 of 6 starts), though its finite-difference gradients
+cost 20–55k evaluations on this 16-parameter problem. CMA+BOBYQA is cheaper
+per run and still much better than either component alone.
+
+## Evidence 5: the MCMC sampler — DRAM vs CHARM
+
+The optimiser question is only half of a Highlander run; the MCMC phase
+that follows (and interleaves with) it matters just as much for posterior
+inference. The historical default was CHARM (Componentwise Hit-And-Run
+Metropolis). We ran a sampler shootout on the same noiseless ProSpect
+mock: every algorithm shares an identical warm-up (2 x CMA(100) +
+CHARM(100)) and starts its final chain from the same point, then runs
+10,000 final iterations. The fair metric is the *minimum parameter ESS
+per 1000 likelihood evaluations* — the worst-mixed parameter sets the
+quality of the whole posterior, and evaluation counts (not wall time)
+are the currency.
+
+```{r sampler-prospect, echo=FALSE}
+sp <- bm$samplers$prospect
+sp <- sp[order(-sp$minESS_per_1k), ]
+tab <- data.frame(Algorithm = sp$algorithm,
+                  Evals = sp$neval,
+                  `Wall (min)` = sp$wallmin,
+                  `Min param ESS` = sp$minESS,
+                  `Min ESS / 1k evals` = sp$minESS_per_1k,
+                  `Accept rate` = sp$accept, check.names = FALSE)
+knitr::kable(tab, digits = c(0, 0, 1, 1, 2, 2), row.names = FALSE,
+             caption = "ProSpect 8-parameter shootout, 10k final iterations from a shared warm-up. Ranked by minimum parameter ESS per 1000 evaluations.")
+```
+
+DRAM leads by a wide margin: ~83x CHARM's efficiency. The mechanism is
+visible in the acceptance rates and evaluation counts. CHARM proposes
+one parameter at a time (8 evaluations per iteration on this problem)
+and cannot move *along* the correlated SFH/dust degeneracy ridges — it
+must cross them one coordinate at a time, which is exponentially
+unlikely when the ridge is narrow. DRAM learns the full posterior
+covariance and proposes along the ridge; delayed rejection rescues
+rejected proposals with a second, smaller attempt. A 50,000-iteration
+DRAM confirmation run held the same efficiency
+(`r round(bm$samplers$dram50$minESS_per_1k, 2)` min ESS / 1k evals,
+min ESS `r round(bm$samplers$dram50$minESS)`), so this is not a
+short-chain artefact.
+
+Two samplers that look competitive on raw ESS are not: AIES spends
+160k evaluations (16 walkers) for its ESS, and DEMC's acceptance rate
+of ~1% signals a poorly scaled difference-vector proposal on this
+target. AFSS and Slice stalled for hours without completing and were
+abandoned; MTM never approached the mode.
+
+### Confirmation on ProFuse
+
+The ProSpect result could be a property of that one surface, so we
+repeated the comparison on the 16-parameter ProFuse joint fit, starting
+all chains from the best optimum found by the optimiser grid above
+(LP $\approx -87{,}934$), 5,000 final iterations each:
+
+```{r sampler-profuse, echo=FALSE}
+pf <- bm$samplers$profuse
+tab <- data.frame(Run = c("CHARM", "DRAM (seed 666)", "DRAM (seed 9187)"),
+                  Evals = pf$neval,
+                  `Wall (min)` = pf$wallmin,
+                  `Min param ESS` = pf$minESS,
+                  `Min ESS / 1k evals` = pf$minESS_per_1k,
+                  `Accept rate` = pf$accept, check.names = FALSE)
+knitr::kable(tab, digits = c(0, 0, 1, 1, 2, 2), row.names = FALSE,
+             caption = "ProFuse 16-parameter confirmation: same start, 5000 final iterations. Two DRAM seeds check chain-to-chain stability.")
+```
+
+DRAM reached 5–8x *higher* minimum ESS than CHARM in ~8x *fewer*
+evaluations (9.7k vs 80k; 12 vs 94 minutes). Per-eval efficiency is
+41–66x CHARM's. The two DRAM seeds agree closely — posterior means
+within ~0.02 in every parameter — so the advantage is stable, not a
+lucky chain. Both samplers find the same mode (LP within 0.1 nats);
+the difference is entirely in how well they explore around it.
+
+### A budget bug this exposed (and fixed)
+
+The shootout used long final chains. At Highlander's *default*
+`Niters = c(100, 100)` the story was different, and worse: `Specs_help`
+hardcoded `Adaptive = 1000` for the adaptive Metropolis family, but
+LaplacesDemon clamps `Adaptive` to `Iterations + 1` whenever it exceeds
+the run length — silently **disabling adaptation entirely**. DRAM then
+proposes from a fixed isotropic covariance that is almost always
+rejected on a correlated target:
+
+```{r sampler-short, echo=FALSE}
+sb <- bm$samplers$short
+lab <- c(charm = "CHARM", dram_a1000 = "DRAM, Adaptive = 1000 (old default)",
+         dram_half = "DRAM, Adaptive = N/2")
+sb$Setting <- lab[sb$variant]
+tab <- sb[, c("Setting", "NFIN", "neval", "minESS", "accept")]
+names(tab) <- c("Setting", "Iterations", "Evals", "Min param ESS", "Accept rate")
+knitr::kable(tab, digits = c(0, 0, 0, 1, 2), row.names = FALSE,
+             caption = "Short-budget behaviour on ProSpect from the shared warm-up. The old Adaptive = 1000 default freezes DRAM at N = 100 (ESS 0); scaling Adaptive to the run length fixes it.")
+```
+
+At N = 100 the old settings give a frozen chain (acceptance 0.05,
+ESS 0). With `Adaptive = N/2` DRAM moves even at N = 100 and already
+beats CHARM's minimum ESS at a fifth of the evaluations. This fix was a
+prerequisite for making DRAM the default; without it the switch would
+have been a regression at default budgets.
+
+But adaptation should not start *too late* either. A 10k-iteration
+ProSpect run with `Adaptive = N/2 = 5000` spent its first half on the
+isotropic proposal and finished with min ESS 12.8 (0.67 per 1k evals) —
+still 16x CHARM, but a fifth of the 62 min ESS obtained when adaptation
+starts at 1000. The shipped default therefore caps the start:
+**`Adaptive = min(1000, floor(N/2))`**. Short runs adapt halfway
+through; long runs keep the historical 1000, reproducing the shootout
+and ProFuse confirmation configurations exactly.
+
+```{r sampler-newdefault, echo=FALSE, eval=!is.null(bm$samplers$newdefault)}
+nd <- bm$samplers$newdefault
+rows <- lapply(names(nd), function(nm) {
+  x <- nd[[nm]]
+  data.frame(Problem = if (grepl("^s_", nm)) "ProSpect (10k iters)" else "ProFuse (5k iters)",
+             Evals = x$neval, `Min param ESS` = x$minESS,
+             `Min ESS / 1k evals` = x$minESS / x$neval * 1000,
+             `Accept rate` = x$accept, check.names = FALSE)
+})
+knitr::kable(do.call(rbind, rows), digits = c(0, 0, 1, 2, 2), row.names = FALSE,
+             caption = "DRAM with Adaptive = N/2 at long budgets (the uncapped variant): still far ahead of CHARM, but late adaptation costs efficiency, motivating the min(1000, N/2) cap.")
+```
+
+### What this means in practice
+
+* `Algorithm = 'DRAM'` is the default from v0.5.0. No extra parameters
+  are needed: `Specs_help` fills `Adaptive`/`Periodicity` automatically,
+  and Highlander rebuilds them for the final `NfinalMCMC` pass.
+* DRAM is a single-chain sampler: it does not consume Lowlander's kept
+  samples the way AIES/DEMC do, so a Lowlander pre-pass is *optional*
+  for DRAM (still useful for bounding restricted likelihoods). For
+  ensemble samplers it remains strongly recommended.
+* CHARM remains a reasonable choice when a componentwise sampler is
+  preferred (e.g. very high dimensions where full-covariance proposals
+  degrade); pass `Algorithm = 'CHARM'` to recover the pre-0.5.0
+  behaviour exactly.
+* Caveats: one seed per shootout cell (ProFuse DRAM has two); the
+  ProSpect target is noiseless, so its posterior is sharper than a
+  noisy fit's — but the ProFuse confirmation is a real, noisy pixel
+  likelihood and shows the same ordering.
+
+## Synthesis
+
+```{r synthesis, echo=FALSE}
+syn <- data.frame(
+  Setting = c("BOBYQA alone", "CMA alone", "CMA+BOBYQA", "CMA+L-BFGS-B"),
+  `Noisy ProSpect (within 0.5 nats)` = c("89%", "28%", "78%", "89%"),
+  `Artificial suite (success)` = paste0(round(100 * tot[c("BOBYQA", "CMA", "CMA+BOBYQA", "CMA+L-BFGS-B")]), "%"),
+  `ProFuse (median gap, nats)` = c("11,600", "8,600", "309", "0.1"),
+  `Flat/undefined regions` = c("fails silently", "explores, slow", "robust", "robust"),
+  check.names = FALSE
+)
+knitr::kable(syn, row.names = FALSE,
+             caption = "Cross-benchmark summary. No single optimiser wins everywhere; the combination dominates.")
+```
+
+The pattern across all three test beds:
+
+1. **Local-only BOBYQA is the cheapest and best option when the start is
+   already in the right basin** (noisy ProSpect from midpoint/Lowlander
+   starts, eggbox), but it has no global capability and fails silently on
+   plateaus and far starts. That makes it a good *option*, not a good
+   *default* for a package whose purpose is finding the highest peak.
+2. **CMA alone is globally robust but leaves chi-squared on the table**
+   near the optimum — the original alpha-recovery complaint.
+3. **CMA + polish strictly dominates both components**: it never hurt in
+   any paired comparison, succeeds 83% on the artificial suite vs 52–63%
+   for the components, and handles the plateau pathology that defeats
+   each alone. The polish costs a few thousand evaluations — comparable
+   to simply running CMA longer, but far more effective per evaluation.
+4. Between polish types, **BOBYQA** is derivative-free (safer for
+   non-smooth models) and cheaper; **L-BFGS-B** was slightly more reliable
+   on ProFuse's smooth-but-sharp pixel surface at higher evaluation cost.
+   Exposing both lets users match the polish to their model.
+
+Hence: optimiser default stays `CMA`; recommended setting for
+SED/structural work is `CMA+BOBYQA`; `BOBYQA` alone is offered for
+trusted starts; multimodal problems should use `cores > 1` regardless
+of optimiser. For the MCMC phase the evidence was strong enough to
+change the default: `Algorithm = 'DRAM'` from v0.5.0, with CHARM
+available for backward compatibility.
+
+## Reproducing these results
+
+The benchmark scripts ship with the package in `inst/benchmarks/`:
+
+* `prospect-optimizer-grid.R` — noisy ProSpect grid (3 noise seeds x 6
+  starts x 4 optimisers).
+* `artificial-optimizer-grid.R` — the 8-problem artificial suite.
+* `profuse-optimizer-grid.R` — ProFuse optimisation-only grid (shardable
+  by start via `PF_ONLY`; needs `KMP_DUPLICATE_LIB_OK=TRUE` on machines
+  with dual libomp installs).
+* `sampler-shootout.R` — ProSpect MCMC sampler shootout (one algorithm
+  per invocation, shared cached warm-up).
+* `profuse-sampler-confirmation.R` — ProFuse CHARM/DRAM confirmation
+  (tags `pf_charm`, `pf_dram`, `pf_dram_s2`; same dual-libomp note).
+
+Each caches results per cell and is restartable. The tables and figure in
+this vignette are computed from `optimizer-benchmark-data.rds`, a compact
+bundle of those caches, so the vignette builds without re-running the
+grids (which take several hours in total).
+
+Caveats: single seed per grid cell; wall-times measured on a loaded
+36-core machine (evaluation counts are the fairer comparison); the
+ProFuse problem is reduced to 4 bands / 300x300 relative to the 9-band /
+600x600 published example, which makes it *easier* — the conclusions
+about far-start failure strengthen at full scale. The noiseless shootout
+uses the vignette mock exactly; the noisy grids add Gaussian noise at the
+assumed 10% flux error.

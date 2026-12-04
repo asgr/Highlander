@@ -1,4 +1,4 @@
-Specs_help = function(Algorithm = 'CHARM', Data = NULL, Lowlander = NULL,
+Specs_help = function(Algorithm = 'DRAM', Data = NULL, Lowlander = NULL,
                       Iterations = NULL, Thinning = 1, ...) {
   # Returns the default Specs list for the given LaplacesDemon Algorithm name.
   # For algorithms that require user-supplied values (no built-in defaults),
@@ -55,6 +55,19 @@ Specs_help = function(Algorithm = 'CHARM', Data = NULL, Lowlander = NULL,
   # Non-finite Iterations cannot size anything (as.integer(Inf) is NA), so the
   # callers below must fall back to Z = NULL rather than build a broken array.
   .sizeable = !is.null(Iterations) && is.finite(Iterations) && !is.null(Npar)
+
+  # LaplacesDemon clamps Specs$Adaptive to Iterations+1 whenever it exceeds the
+  # run length, which silently DISABLES adaptation. A fixed Adaptive = 1000
+  # therefore freezes the adaptive Metropolis family (AM/AMM/DRAM/INCA) at
+  # Highlander's default Niters[2] = 100: the chain never learns the posterior
+  # covariance and crawls on an isotropic proposal. Cap the start of adaptation
+  # at half the run length so short runs still adapt, while keeping the
+  # historical 1000 on long runs: starting later wastes iterations on the
+  # isotropic proposal (measured ~5x minESS loss at N = 10000 with N/2).
+  .adaptive_start = function() {
+    if (is.null(Iterations) || !is.finite(Iterations)) return(1000)
+    min(1000, max(1L, floor(.ld_iters(Iterations) / 2)))
+  }
 
   # Plausible starting points mined from the Lowlander run, if we have one.
   # With no Lowlander object these stay NULL and LaplacesDemon falls back to
@@ -142,11 +155,11 @@ Specs_help = function(Algorithm = 'CHARM', Data = NULL, Lowlander = NULL,
 
   } else if (Algorithm == 'AM') {
     # Adaptive Metropolis
-    Specs_list = list(Adaptive = 1000, Periodicity = 1)
+    Specs_list = list(Adaptive = .adaptive_start(), Periodicity = 1)
 
   } else if (Algorithm == 'AMM') {
     # Adaptive-Mixture Metropolis
-    Specs_list = list(Adaptive = 1000, B = NULL, n = 0, Periodicity = 1, w = 0.05)
+    Specs_list = list(Adaptive = .adaptive_start(), B = NULL, n = 0, Periodicity = 1, w = 0.05)
 
   } else if (Algorithm == 'AMWG') {
     # Adaptive Metropolis-within-Gibbs
@@ -199,7 +212,7 @@ Specs_help = function(Algorithm = 'CHARM', Data = NULL, Lowlander = NULL,
 
   } else if (Algorithm == 'DRAM') {
     # Delayed Rejection Adaptive Metropolis
-    Specs_list = list(Adaptive = 1000, Periodicity = 1)
+    Specs_list = list(Adaptive = .adaptive_start(), Periodicity = 1)
 
   } else if (Algorithm == 'DRM') {
     # Delayed Rejection Metropolis (no Specs needed)
@@ -259,7 +272,7 @@ Specs_help = function(Algorithm = 'CHARM', Data = NULL, Lowlander = NULL,
 
   } else if (Algorithm == 'INCA') {
     # Interchain Adaptation
-    Specs_list = list(Adaptive = 1000, Periodicity = 1)
+    Specs_list = list(Adaptive = .adaptive_start(), Periodicity = 1)
 
   } else if (Algorithm == 'MALA') {
     # Metropolis-Adjusted Langevin Algorithm

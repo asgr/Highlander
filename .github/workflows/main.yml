@@ -53,6 +53,7 @@ jobs:
             any::knitr,
             any::ggplot2,
             any::rmarkdown,
+            any::ggplot2,
             any::lhs,
             any::ParmOff,
             any::testthat

@@ -12,14 +12,15 @@ is returned with placeholder values and an informative message is printed
 to guide the user.
 }
 \usage{
-Specs_help(Algorithm = 'CHARM', Data = NULL, Lowlander = NULL,
+Specs_help(Algorithm = 'DRAM', Data = NULL, Lowlander = NULL,
   Iterations = NULL, Thinning = 1, ...)
 }
 \arguments{
   \item{Algorithm}{
 Character scalar; the short algorithm name recognised by
-\code{\link[LaplacesDemon]{LaplacesDemon}}, e.g. \option{CHARM},
-\option{AIES}, \option{MWG}. Defaults to \option{CHARM}. Supported values
+\code{\link[LaplacesDemon]{LaplacesDemon}}, e.g. \option{DRAM},
+\option{CHARM}, \option{AIES}, \option{MWG}. Defaults to \option{DRAM}
+(matching \code{\link{Highlander}}). Supported values
 are: ADMG, AFSS, AGG, AHMC, AIES, AM, AMM, AMWG, CHARM, DEMC, DRAM, DRM,
 ESS, GG, Gibbs, HARM, HMC, HMCDA, IM, INCA, MALA, MCMCMC, MTM, MWG, NUTS,
 OHSS, pCN, RAM, RDMH, Refractive, RJ, RSS, RWM, SAMWG, SGLD, Slice, SMWG,
@@ -48,6 +49,9 @@ Integer scalar; the number of MCMC iterations that will be passed to
 array for \option{DEMC}, which must have
 \code{floor(Iterations/Thinning) + 1} rows. If \code{NULL}, DEMC's \option{Z} is
 left as \code{NULL} (and \code{LaplacesDemon} generates it) with a message.
+Also sets the start of adaptation (\option{Adaptive}) for the adaptive
+Metropolis family (\option{AM}, \option{AMM}, \option{DRAM}, \option{INCA});
+see Details.
 }
   \item{Thinning}{
 Integer scalar; the thinning interval corresponding to \option{Iterations}, used
@@ -67,6 +71,21 @@ the user to supply all \code{Specs} values (e.g. \option{AIES},
 values is returned and a message is printed advising the user of what must
 be filled in. The algorithms \option{DRM} and \option{RDMH} do not use a
 \code{Specs} argument, so \code{NULL} is returned.
+
+\subsection{Adaptive Metropolis start}{
+For \option{AM}, \option{AMM}, \option{DRAM} and \option{INCA},
+\code{LaplacesDemon} disables adaptation entirely whenever
+\code{Specs$Adaptive} exceeds the run length (it is clamped to
+\code{Iterations + 1}). A fixed \code{Adaptive = 1000} therefore froze these
+samplers at short budgets such as \code{Highlander}'s default
+\code{Niters[2] = 100}: the chain never learned the posterior covariance and
+crawled on an isotropic proposal. \code{Specs_help} now sets
+\code{Adaptive = min(1000, floor(Iterations/2))}: short runs begin adapting
+halfway through, while long runs keep the historical start at 1000
+(beginning later wastes iterations on the isotropic proposal).
+When \code{Iterations} is \code{NULL} the historical \code{Adaptive = 1000} is
+returned. Override via \code{Specs_help('DRAM', Iterations = N, Adaptive = ...)}.
+}
 
 \subsection{Seeding from Lowlander}{
 When \code{Specs$Z} (or \code{SIV}, \code{mu}, \code{Grid}) is left \code{NULL},
@@ -126,7 +145,9 @@ Aaron Robotham
 \code{\link[LaplacesDemon]{LaplacesDemon}}, \code{\link{Highlander}}
 }
 \examples{
-# Default algorithm (CHARM):
+# Default algorithm (DRAM); pass Iterations so adaptation starts mid-run:
+Specs_help('DRAM', Iterations = 1000)
+# CHARM (the pre-0.5.0 default):
 Specs_help('CHARM')
 # Use a non-default NA alpha.star (0.234 is suggested for multi-variate sampling):
 Specs_help('CHARM', alpha.star=0.234)
