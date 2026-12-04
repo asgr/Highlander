@@ -24,7 +24,8 @@
 suppressMessages({library(Highlander); library(lhs)})
 
 grid_dir <- Sys.getenv("HIGHLANDER_ART_DIR",
-                       file.path(tempdir(), "highlander-art-grid"))
+                       file.path(tools::R_user_dir("Highlander", "data"),
+                                 "highlander-art-grid"))
 dir.create(grid_dir, recursive = TRUE, showWarnings = FALSE)
 cat("grid dir:", grid_dir, "\n")
 
@@ -162,6 +163,7 @@ for (pn in names(problems)) {
 
 ## ---------------- summary ----------------
 files <- list.files(grid_dir, pattern = "\\.rds$", full.names = TRUE)
+files <- files[basename(files) != "summary.rds"]
 rows <- lapply(files, function(f) {
   r <- readRDS(f)
   if (!is.null(r$error)) return(NULL)
