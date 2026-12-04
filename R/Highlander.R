@@ -592,8 +592,23 @@ Highlander=function(parm=NULL, Data, likefunc, likefunctype=NULL, liketype=NULL,
     }
 
     if(LDargs[['Iterations']] > 0){
-      LD_out = do.call('LaplacesDemon', c(list(Model=LDfunc, Data=quote(DataLD),  Initial.Values=parm_out),
-                            LDargs))
+      # DRAM's delayed-rejection step computes log(1 - exp(LP1 - LP2)); when
+      # the second proposal is worse (LP2 < LP1) this is log of a negative
+      # number -> NaN, which LaplacesDemon immediately handles by setting
+      # the term to 0 (rejecting the second proposal, correctly). It wraps
+      # the call in options(warn=-1), but warning *conditions* still fire,
+      # so knitr/rmarkdown report "NaNs produced" on every such iteration.
+      # Muffle only that known-benign warning; everything else passes through.
+      LD_out = withCallingHandlers(
+        do.call('LaplacesDemon', c(list(Model=LDfunc, Data=quote(DataLD),  Initial.Values=parm_out),
+                              LDargs)),
+        warning = function(w){
+          if(identical(conditionMessage(w), 'NaNs produced') &&
+             grepl('Mo1\\[\\["LP"\\]\\] - Mo2\\[\\["LP"\\]\\]',
+                   paste(deparse(conditionCall(w)), collapse=' '))){
+            invokeRestart('muffleWarning')
+          }
+        })
 
       LD_out$Model = NULL #don't want this in case it is big!
       LD_out$Call = NULL #don't want this in case it is big!
