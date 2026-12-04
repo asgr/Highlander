@@ -43,7 +43,7 @@ mistakes can be posted as an Issue on GitHub asgr/Highlander.
 
 ## MCMC Algorithm Selection
 
-**Highlander** delegates MCMC sampling to the **LaplacesDemon** package, which provides dozens of algorithms (see `?LaplacesDemon::LaplacesDemon`). The default is CHARM (Componentwise Hit-And-Run Metropolis), which is a reliable general-purpose choice. Drawing on MCMC literature and the LaplacesDemon tutorial, the following guidelines can help when selecting an alternative via the `Algorithm` field of the `LDargs` argument:
+**Highlander** delegates MCMC sampling to the **LaplacesDemon** package, which provides dozens of algorithms (see `?LaplacesDemon::LaplacesDemon`). The default is DRAM (Delayed Rejection Adaptive Metropolis) since v0.5.0: on correlated SED and structural-fitting posteriors it produced roughly 40–85x more effective samples per likelihood evaluation than the previous default CHARM (see the *Choosing the Initial Optimiser* vignette). CHARM remains a reliable general-purpose alternative. Drawing on MCMC literature and the LaplacesDemon tutorial, the following guidelines can help when selecting an alternative via the `Algorithm` field of the `LDargs` argument:
 
 ### Sampler Family Pros and Cons
 
@@ -53,7 +53,7 @@ The table below summarises the key trade-offs between the major families of MCMC
 |--------|--------------------------|:----------------:|-----------|------------|
 | Random-walk MH | `RWM`, `MWG`, `AMWG`, `DRM`, `DRAM`, `RAM`, `pCN` | No | Conceptually simple; works with any likelihood; easy to diagnose | Proposal scale must be tuned; acceptance rate degrades rapidly with dimension; slow mixing for correlated parameters |
 | Adaptive covariance MH | `AM`, `AMM`, `INCA` | No | Learns posterior covariance automatically; robust to poor starting proposals | Requires a burn-in (adaptation) period; technically breaks detailed balance during adaptation (ergodicity restored asymptotically) |
-| Hit-and-run / CHARM | `CHARM`, `HARM`, `ADMG` | No | Mixes coordinate directions; more robust to correlations than axis-aligned MH; default in **Highlander** | Still shares RWM scaling limitations in very high dimensions |
+| Hit-and-run / CHARM | `CHARM`, `HARM`, `ADMG` | No | Mixes coordinate directions; more robust to correlations than axis-aligned MH; **Highlander** default before v0.5.0 | Still shares RWM scaling limitations in very high dimensions; componentwise updates struggle on strongly correlated ridges |
 | Hamiltonian / Langevin | `HMC`, `AHMC`, `HMCDA`, `NUTS`, `MALA` | **Yes** | Excellent mixing; suppresses random-walk behaviour; scales to tens or hundreds of parameters | Requires a differentiable log-posterior and gradient implementation; expensive per-iteration cost; HMC needs tuning of step size and trajectory length |
 | Ensemble | `AIES`, `DEMC` | No | Affine invariant (scale-free); parallelisable; no proposal tuning; popular in astronomy | Requires many walkers ($\geq 2d$ recommended); less efficient in very high dimensions; can stall on multimodal posteriors |
 | Slice samplers | `Slice`, `AFSS`, `UESS`, `RSS`, `OHSS`, `ESS` | No | No tuning required; proposals always accepted; robust to awkward geometry | Many likelihood evaluations per sample; can be slow in high dimensions or with narrow slices |
@@ -67,7 +67,7 @@ The table below summarises the key trade-offs between the major families of MCMC
 
 ### By Number of Parameters
 
-**4–8 parameters:** CHARM (default) performs well at low dimensions. NUTS (No-U-Turn Sampler) and HMCDA are very efficient when the log-posterior is differentiable and smooth. RAM (Robust Adaptive Metropolis) and Slice sampling are also strong choices, and the t-walk (twalk) requires no gradient information and is easy to apply. AIES also works well in this domain, and is popular in astronomy.
+**4–8 parameters:** DRAM (default) performs well at low dimensions, especially when parameters are correlated. CHARM is a reasonable componentwise alternative. NUTS (No-U-Turn Sampler) and HMCDA are very efficient when the log-posterior is differentiable and smooth. RAM (Robust Adaptive Metropolis) and Slice sampling are also strong choices, and the t-walk (twalk) requires no gradient information and is easy to apply. AIES also works well in this domain, and is popular in astronomy.
 
 **8–20 parameters:** Gradient-based samplers become increasingly valuable as dimension grows. NUTS and HMCDA are recommended when a differentiable log-posterior is available. DEMC (Differential Evolution Markov Chain) handles correlated parameters well in this range. AFSS (Automated Factor Slice Sampler) is the LaplacesDemon-recommended general-purpose algorithm and adapts automatically (but eigen-decomposition can be very slow). CHARM remains viable but may converge more slowly than gradient-based alternatives. AIES also works well in this domain, and is popular in astronomy. DRM and DRAM are also well behaved in this regime, and simple to specify (DRM has no parameters, and DRAM defaults are usually reasonable).
 
@@ -414,6 +414,10 @@ Fit <- LaplacesDemon(Model, MyData, Initial.Values,
 multivariate proposal of AM.  After `Adaptive` iterations the proposal
 covariance is updated every `Periodicity` iterations, and rejected
 proposals trigger a second, smaller attempt (Haario et al. 2006).
+This is the default algorithm in **Highlander** (since v0.5.0).  Note
+that LaplacesDemon disables adaptation when `Adaptive` exceeds the run
+length; `Specs_help()` sets `Adaptive = min(1000, floor(Iterations/2))`
+so short runs adapt too.
 
 **Specs**
 
@@ -512,8 +516,8 @@ direction is chosen at each step.
 
 ## Componentwise Hit-And-Run Metropolis (`CHARM`)
 
-**Description.**  The default algorithm used by **Highlander** when
-calling `LaplacesDemon()`.  At each iteration a random direction $v$ is
+**Description.**  The default algorithm used by **Highlander** before
+v0.5.0 (now DRAM).  At each iteration a random direction $v$ is
 drawn uniformly from the unit sphere and a step of size $\sigma$ is
 proposed along $v$:
 
@@ -1432,15 +1436,25 @@ introduces a bias that does not vanish at a fixed step size.
 - **Infinite-dimensional / functional**: `pCN` — dimension-robust.
 - **Gaussian likelihood / prior**: `ESS` — requires no tuning.
 
-## The default: `CHARM`
+## The default: `DRAM`
 
-**Highlander** sets `CHARM` as its default `LaplacesDemon` algorithm
-because it offers a good
-balance of generality, robustness, and ease of use.  It requires no
-gradient, adapts its scale automatically, and handles correlated
-parameters better than standard `MWG` by mixing directions.  For most
-problems it is a sensible starting point before switching to a more
-specialised algorithm if needed.
+**Highlander** sets `DRAM` as its default `LaplacesDemon` algorithm
+(since v0.5.0).  Like CHARM it requires no gradient and works with any
+likelihood, but its adaptive full-covariance proposal learns the
+correlations of the target, and delayed rejection rescues rejected
+proposals with a second, smaller attempt.  On the correlated posteriors
+typical of SED and structural galaxy fitting this mattered a great deal:
+in matched benchmarks DRAM produced ~83x (ProSpect, 8 parameters) and
+~41-66x (ProFuse, 16 parameters) more effective samples per likelihood
+evaluation than CHARM, whose componentwise updates crawl along
+degeneracy ridges (see the *Choosing the Initial Optimiser* vignette).
+
+One practical note: adaptation only begins at iteration `Adaptive`, and
+LaplacesDemon disables it entirely if `Adaptive` exceeds the run length.
+`Specs_help()` (used automatically by Highlander) sets
+`Adaptive = min(1000, floor(Iterations/2))` so even short runs adapt.
+`CHARM` remains a sensible alternative when a componentwise sampler is
+preferred, and was the default before v0.5.0.
 
 ---
 

@@ -1,10 +1,10 @@
 Highlander=function(parm=NULL, Data, likefunc, likefunctype=NULL, liketype=NULL,
-                    prior=NULL, Algorithm='CHARM', seed=666, lower=NULL, upper=NULL,
+                    prior=NULL, Algorithm='DRAM', seed=666, lower=NULL, upper=NULL,
                     Lowlander=NULL,
                     applyintervals=TRUE, updateintervals=FALSE,
                     applyconstraints=TRUE, dynlim=2, ablim=0, optim_iters=2,
                     Niters=c(100,100), NfinalMCMC=Niters[2], walltime = Inf,
-                    Specs=Specs_help(Algorithm, Data),
+                    Specs=Specs_help(Algorithm, Data, Iterations=Niters[2]),
                     CMAargs=list(control=list(maxit=Niters[1])),
                     LDargs=list(control=list(abstol=0.1), Iterations=Niters[2], Algorithm=Algorithm,
                     Thinning=1, Specs=Specs), parm.names=NULL, keepall=FALSE, cores=1L,
@@ -390,7 +390,8 @@ Highlander=function(parm=NULL, Data, likefunc, likefunctype=NULL, liketype=NULL,
   if(!ldargs_given){
     LDargs = list(control=list(abstol=0.1), Iterations=Niters[2],
                   Algorithm=Algorithm, Thinning=1)
-    LDargs[['Specs']] = if(specs_given) Specs else Specs_help(Algorithm, Data)
+    LDargs[['Specs']] = if(specs_given) Specs else
+      Specs_help(Algorithm, Data, Iterations = LDargs[['Iterations']])
   }
 
   # Normalize the pieces of LDargs that Highlander itself needs to know about.
@@ -404,9 +405,8 @@ Highlander=function(parm=NULL, Data, likefunc, likefunctype=NULL, liketype=NULL,
   # element embedded in their own LDargs.
   user_spec = specs_given || (ldargs_given && !is.null(LDargs[['Specs']]))
   seed_specs = (!user_spec && !is.null(Lowlander))
-  preloop_iters = NULL
+  preloop_iters = LDargs[['Iterations']]
   if(seed_specs){
-    preloop_iters = LDargs[['Iterations']]
     LDargs[['Specs']] = Specs_help(Algorithm, DataLD, Lowlander = Lowlander,
                                    Iterations = LDargs[['Iterations']],
                                    Thinning = LDargs[['Thinning']])
@@ -572,15 +572,23 @@ Highlander=function(parm=NULL, Data, likefunc, likefunctype=NULL, liketype=NULL,
 
     if(i == optim_iters){LDargs[['Iterations']] = NfinalMCMC}
 
-    # The run length of this particular LaplacesDemon call is only known here,
-    # and DEMC sizes Z as floor(Iterations/Thinning)+1, so Specs seeded above
-    # (which used the pre-loop Iterations) are rebuilt at the true length.
-    # Iterations/Thinning do not otherwise feed into Specs, so this is a no-op
-    # in shape for every other algorithm.
-    if(seed_specs && !identical(LDargs[['Iterations']], preloop_iters)){
-      LDargs[['Specs']] = suppressMessages(Specs_help(Algorithm, DataLD, Lowlander = Lowlander,
-                                     Iterations = LDargs[['Iterations']],
-                                     Thinning = LDargs[['Thinning']]))
+    # The run length of this particular LaplacesDemon call is only known here
+    # (the final pass uses NfinalMCMC), and auto-generated Specs depend on it:
+    # DEMC sizes Z as floor(Iterations/Thinning)+1 and the adaptive Metropolis
+    # family starts adapting at floor(Iterations/2). Rebuild at the true
+    # length; for algorithms whose Specs ignore Iterations this is a no-op in
+    # shape. User-supplied Specs are never rewritten.
+    if(!user_spec && !identical(LDargs[['Iterations']], preloop_iters)){
+      if(seed_specs){
+        LDargs[['Specs']] = suppressMessages(Specs_help(Algorithm, DataLD, Lowlander = Lowlander,
+                                       Iterations = LDargs[['Iterations']],
+                                       Thinning = LDargs[['Thinning']]))
+      }else if(!ldargs_given){
+        LDargs[['Specs']] = suppressMessages(Specs_help(Algorithm, Data,
+                                       Iterations = LDargs[['Iterations']],
+                                       Thinning = LDargs[['Thinning']]))
+      }
+      preloop_iters = LDargs[['Iterations']]
     }
 
     if(LDargs[['Iterations']] > 0){

@@ -9,11 +9,11 @@ There Can be Only One! Finds the highest points in log-likelihood space by switc
 }
 \usage{
 Highlander(parm = NULL, Data, likefunc, likefunctype = NULL, liketype = NULL,
-  prior = NULL, Algorithm = "CHARM", seed = 666, lower = NULL, upper = NULL,
+  prior = NULL, Algorithm = "DRAM", seed = 666, lower = NULL, upper = NULL,
   Lowlander = NULL,
   applyintervals = TRUE, updateintervals = FALSE, applyconstraints = TRUE,
   dynlim = 2, ablim = 0, optim_iters = 2, Niters = c(100,100), NfinalMCMC = Niters[2],
-  walltime = Inf, Specs = Specs_help(Algorithm, Data),
+  walltime = Inf, Specs = Specs_help(Algorithm, Data, Iterations = Niters[2]),
   CMAargs = list(control=list(maxit=Niters[1])),
   LDargs = list(control = list(abstol = 0.1), Iterations = Niters[2],
     Algorithm = Algorithm, Thinning = 1, Specs = Specs),
@@ -44,8 +44,14 @@ Function; optional generic interface for adding a prior. If provided, it must ta
 }
   \item{Algorithm}{
 Character scalar; the short algorithm name recognised by
-\code{\link[LaplacesDemon]{LaplacesDemon}}, e.g. \option{CHARM},
-\option{AIES}, \option{MWG}. Defaults to \option{CHARM}. Supported values
+\code{\link[LaplacesDemon]{LaplacesDemon}}, e.g. \option{DRAM},
+\option{CHARM}, \option{AIES}, \option{MWG}. Defaults to \option{DRAM}
+(Delayed Rejection Adaptive Metropolis) since version 0.5.0: on correlated
+SED and structural-fitting posteriors it produced roughly 40-85x more
+effective samples per likelihood evaluation than the previous default
+\option{CHARM} (see the \emph{Choosing the Initial Optimiser} vignette).
+\option{CHARM} remains available and is a reasonable choice when a
+componentwise sampler is preferred. Supported values
 are: ADMG, AFSS, AGG, AHMC, AIES, AM, AMM, AMWG, CHARM, DEMC, DRAM, DRM,
 ESS, GG, Gibbs, HARM, HMC, HMCDA, IM, INCA, MALA, MCMCMC, MTM, MWG, NUTS,
 OHSS, pCN, RAM, RDMH, Refractive, RJ, RSS, RWM, SAMWG, SGLD, Slice, SMWG,
