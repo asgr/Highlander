@@ -173,8 +173,8 @@ rows <- lapply(files, function(f) {
              tol = if (is.null(r$tol)) NA else r$tol)
 })
 tab <- do.call(rbind, rows)
-# gap: to known optimum where available, else to best found per (problem,start)
-best <- aggregate(value ~ problem + start, tab, min)
+# gap: to known optimum where available, else to best found across all starts
+best <- aggregate(value ~ problem, tab, min)
 names(best)[3] <- "best_found"
 tab <- merge(tab, best)
 tab$gap <- ifelse(is.na(tab$opt_known), tab$value - tab$best_found,

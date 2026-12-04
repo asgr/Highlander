@@ -43,3 +43,17 @@ test_that("CHARM remains available and takes no Specs by default", {
                     Algorithm = "CHARM")
   expect_match(fit$LD_last$Algorithm, "Componentwise")
 })
+
+test_that("Lowlander Specs follow the effective LDargs algorithm", {
+  fit <- Highlander(
+    parm = c(1.5, -0.5), Data = bowl_data, likefunc = bowl,
+    liketype = "min", lower = c(-5, -5), upper = c(5, 5),
+    parm.names = c("x", "y"), Lowlander = lowlander_fixture(),
+    Niters = c(0, 30), NfinalMCMC = 60, optim_iters = 2,
+    LDargs = list(Algorithm = "CHARM", Iterations = 30, Thinning = 1),
+    Optimizer = "none", seed = 4127
+  )
+
+  expect_match(fit$LD_last$Algorithm, "Componentwise")
+  expect_null(fit$LD_last$Specs$Adaptive)
+})

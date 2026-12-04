@@ -115,7 +115,7 @@ h <- Highlander(st$parm, Data = MF2F, likefunc = counted,
 wall <- (proc.time()[3] - t0) / 60
 
 ld <- h$LD_last
-ess <- ld$Summary1[, "ESS"]
+ess <- ld$Summary1[rownames(ld$Summary1) %in% MF2F$parm.names, "ESS"]
 post <- ld$Posterior1
 res <- list(tag = tag, algorithm = ld$Algorithm, seed = v$seed,
             wallmin = wall, neval = neval,

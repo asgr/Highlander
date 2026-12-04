@@ -391,7 +391,7 @@ Highlander=function(parm=NULL, Data, likefunc, likefunctype=NULL, liketype=NULL,
     LDargs = list(control=list(abstol=0.1), Iterations=Niters[2],
                   Algorithm=Algorithm, Thinning=1)
     LDargs[['Specs']] = if(specs_given) Specs else
-      Specs_help(Algorithm, Data, Iterations = LDargs[['Iterations']])
+      Specs_help(LDargs[['Algorithm']], Data, Iterations = LDargs[['Iterations']])
   }
 
   # Normalize the pieces of LDargs that Highlander itself needs to know about.
@@ -407,7 +407,7 @@ Highlander=function(parm=NULL, Data, likefunc, likefunctype=NULL, liketype=NULL,
   seed_specs = (!user_spec && !is.null(Lowlander))
   preloop_iters = LDargs[['Iterations']]
   if(seed_specs){
-    LDargs[['Specs']] = Specs_help(Algorithm, DataLD, Lowlander = Lowlander,
+    LDargs[['Specs']] = Specs_help(LDargs[['Algorithm']], DataLD, Lowlander = Lowlander,
                                    Iterations = LDargs[['Iterations']],
                                    Thinning = LDargs[['Thinning']])
   }
@@ -580,11 +580,11 @@ Highlander=function(parm=NULL, Data, likefunc, likefunctype=NULL, liketype=NULL,
     # shape. User-supplied Specs are never rewritten.
     if(!user_spec && !identical(LDargs[['Iterations']], preloop_iters)){
       if(seed_specs){
-        LDargs[['Specs']] = suppressMessages(Specs_help(Algorithm, DataLD, Lowlander = Lowlander,
+        LDargs[['Specs']] = suppressMessages(Specs_help(LDargs[['Algorithm']], DataLD, Lowlander = Lowlander,
                                        Iterations = LDargs[['Iterations']],
                                        Thinning = LDargs[['Thinning']]))
       }else if(!ldargs_given){
-        LDargs[['Specs']] = suppressMessages(Specs_help(Algorithm, Data,
+        LDargs[['Specs']] = suppressMessages(Specs_help(LDargs[['Algorithm']], Data,
                                        Iterations = LDargs[['Iterations']],
                                        Thinning = LDargs[['Thinning']]))
       }

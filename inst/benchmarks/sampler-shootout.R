@@ -145,7 +145,7 @@ h <- do.call(Highlander, c(list(parm = start_parm, Data = Data, likefunc = clf$f
 wall <- (proc.time()[3] - t0) / 60
 
 ld <- h$LD_last
-ess <- ld$Summary1[, "ESS"]
+ess <- ld$Summary1[rownames(ld$Summary1) %in% Data$parm.names, "ESS"]
 post <- ld$Posterior1
 res <- list(tag = tag, algorithm = ld$Algorithm, wallmin = wall,
             warm_wallmin = wu$wallmin, warm_neval = wu$neval, neval = clf$n(),

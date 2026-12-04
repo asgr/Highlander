@@ -52,6 +52,7 @@ jobs:
             any::foreach,
             any::knitr,
             any::rmarkdown,
+            any::ggplot2,
             any::lhs,
             any::ParmOff,
             any::testthat
