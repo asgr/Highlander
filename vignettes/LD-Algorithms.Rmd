@@ -54,7 +54,7 @@ The table below summarises the key trade-offs between the major families of MCMC
 | Random-walk MH | `RWM`, `MWG`, `AMWG`, `DRM`, `DRAM`, `RAM`, `pCN` | No | Conceptually simple; works with any likelihood; easy to diagnose | Proposal scale must be tuned; acceptance rate degrades rapidly with dimension; slow mixing for correlated parameters |
 | Adaptive covariance MH | `AM`, `AMM`, `INCA` | No | Learns posterior covariance automatically; robust to poor starting proposals | Requires a burn-in (adaptation) period; technically breaks detailed balance during adaptation (ergodicity restored asymptotically) |
 | Hit-and-run / CHARM | `CHARM`, `HARM`, `ADMG` | No | Mixes coordinate directions; more robust to correlations than axis-aligned MH; **Highlander** default before v0.5.0 | Still shares RWM scaling limitations in very high dimensions; componentwise updates struggle on strongly correlated ridges |
-| Hamiltonian / Langevin | `HMC`, `AHMC`, `HMCDA`, `NUTS`, `MALA` | **Yes** | Excellent mixing; suppresses random-walk behaviour; scales to tens or hundreds of parameters | Requires a differentiable log-posterior and gradient implementation; expensive per-iteration cost; HMC needs tuning of step size and trajectory length |
+| Hamiltonian / Langevin | `HMC`, `AHMC`, `HMCDA`, `NUTS`, `gHMC`, `MALA`, `Barker` | **Yes** | Excellent mixing; suppresses random-walk behaviour; scales to tens or hundreds of parameters | Requires a differentiable log-posterior and gradient implementation; expensive per-iteration cost; HMC needs tuning of step size and trajectory length (largely automated in `HMCDA`, `NUTS`, `gHMC`, `Barker`) |
 | Ensemble | `AIES`, `DEMC` | No | Affine invariant (scale-free); parallelisable; no proposal tuning; popular in astronomy | Requires many walkers ($\geq 2d$ recommended); less efficient in very high dimensions; can stall on multimodal posteriors |
 | Slice samplers | `Slice`, `AFSS`, `UESS`, `RSS`, `OHSS`, `ESS` | No | No tuning required; proposals always accepted; robust to awkward geometry | Many likelihood evaluations per sample; can be slow in high dimensions or with narrow slices |
 | Gibbs | `Gibbs`, `GG`, `AGG` | No | Exact sampling from full conditionals; very efficient when conditionals are tractable | Requires closed-form (or grid-evaluable) conditionals; slow mixing when parameters are strongly correlated |
@@ -69,7 +69,7 @@ The table below summarises the key trade-offs between the major families of MCMC
 
 **4–8 parameters:** DRAM (default) performs well at low dimensions, especially when parameters are correlated. CHARM is a reasonable componentwise alternative. NUTS (No-U-Turn Sampler) and HMCDA are very efficient when the log-posterior is differentiable and smooth. RAM (Robust Adaptive Metropolis) and Slice sampling are also strong choices, and the t-walk (twalk) requires no gradient information and is easy to apply. AIES also works well in this domain, and is popular in astronomy.
 
-**8–20 parameters:** Gradient-based samplers become increasingly valuable as dimension grows. NUTS and HMCDA are recommended when a differentiable log-posterior is available. DEMC (Differential Evolution Markov Chain) handles correlated parameters well in this range. AFSS (Automated Factor Slice Sampler) is the LaplacesDemon-recommended general-purpose algorithm and adapts automatically (but eigen-decomposition can be very slow). CHARM remains viable but may converge more slowly than gradient-based alternatives. AIES also works well in this domain, and is popular in astronomy. DRM and DRAM are also well behaved in this regime, and simple to specify (DRM has no parameters, and DRAM defaults are usually reasonable).
+**8–20 parameters:** Gradient-based samplers become increasingly valuable as dimension grows. NUTS and HMCDA are recommended when a differentiable log-posterior is available. gHMC (generalized HMC with ChEES step-size adaptation) is a recent, nearly tuning-free alternative to NUTS, and Barker is preferable to MALA when parameter scales differ by orders of magnitude (both require LaplacesDemon >= 17.0.0). DEMC (Differential Evolution Markov Chain) handles correlated parameters well in this range. AFSS (Automated Factor Slice Sampler) is the LaplacesDemon-recommended general-purpose algorithm and adapts automatically (but eigen-decomposition can be very slow). CHARM remains viable but may converge more slowly than gradient-based alternatives. AIES also works well in this domain, and is popular in astronomy. DRM and DRAM are also well behaved in this regime, and simple to specify (DRM has no parameters, and DRAM defaults are usually reasonable).
 
 **20–40 parameters:** NUTS continues to perform well when gradients are accessible. DEMC and AFSS (used with parameter blocks) are strong gradient-free options. AMWG (Adaptive Metropolis-within-Gibbs) with carefully selected blocks scales efficiently at this dimensionality. CHARM can still be used but is likely to mix slowly; blockwise versions such as AMM or AMWG are preferable.
 
@@ -916,6 +916,52 @@ Fit <- LaplacesDemon(Model, MyData, Initial.Values,
                    epsilon = NULL, Lmax = 1000))
 ```
 
+## Generalized Hamiltonian Monte Carlo (`gHMC`)
+
+**Description.**  Generalized HMC (Horowitz 1991; Neal 2011; Hoffman &
+Sountsov 2022) replaces HMC's complete momentum refreshment with a
+*partial* refreshment,
+
+$$
+p \leftarrow \alpha\,p + \sqrt{1-\alpha^2}\,\xi,
+\quad \xi \sim \mathrm{N}(0, I),
+$$
+
+and randomizes the trajectory length each iteration,
+$L \sim \mathrm{Uniform}\{1,\ldots,L_{\max}\}$ (Neal-style jitter avoids
+resonance).  With persistence $\alpha$ near 1, momentum carries across
+iterations, so short trajectories can still traverse the posterior
+efficiently — without the U-turn machinery of NUTS.  On rejection the
+momentum is negated (the Horowitz flip) so that persistence does not
+stall the chain.  With $\alpha = 0$ the algorithm reduces to standard
+HMC with a randomized $L$.  The mass matrix is the identity.
+
+When `epsilon = NULL`, the step size is tuned during the first `A`
+iterations by stochastic gradient ascent (Adam) on a ChEES-style
+objective — maximizing the expected squared jumped distance (Hoffman,
+Radul & Sountsov 2021; Hoffman & Sountsov 2022) — and then frozen.  This
+implementation runs a single chain, so adaptation is noisier than the
+multi-chain scheme in the papers; an acceptance-rate safeguard
+(target $\approx 0.8$) is included.
+
+**Specs**
+
+| Spec | Description |
+|------|-------------|
+| `epsilon` | Scalar leapfrog step size, or `NULL` for ChEES adaptation. |
+| `Lmax`    | Maximum leapfrog steps; $L$ is drawn uniformly from $1:L_{\max}$ (default 10). |
+| `alpha`   | Momentum persistence in $[0,1)$ (default 0.9); 0 gives standard HMC with random $L$. |
+| `A`       | Number of initial iterations in which `epsilon` is adapted, then frozen (clamped to `Iterations`). |
+
+```{r ghmc}
+Fit <- LaplacesDemon(Model, MyData, Initial.Values,
+  Algorithm = "gHMC",
+  Specs     = list(epsilon = NULL, Lmax = 10,
+                   alpha = 0.9, A = 5000))
+```
+
+Requires **LaplacesDemon** >= 17.0.0.
+
 ## Tempered Hamiltonian Monte Carlo (`THMC`)
 
 **Description.**  A variant of HMC that heats the momentum in the first
@@ -969,6 +1015,49 @@ Fit <- LaplacesDemon(Model, MyData, Initial.Values,
                    delta = 1, epsilon = c(1e-6, 1e-7),
                    gamma = 1))
 ```
+
+## Barker Proposal (`Barker`)
+
+**Description.**  Livingstone and Zanella (2022) proposed a
+gradient-based proposal that, like MALA, uses $\nabla\log\pi$ but is
+robust to heterogeneous parameter scales and heavy tails, where MALA's
+unbounded drift can destabilise mixing.  For each coordinate $i$, a
+sign $b_i \in \{-1,+1\}$ is drawn with
+$P(b_i = +1) = \mathrm{logit}^{-1}(\epsilon\, g_i)$, where
+$g_i = \partial\log\pi/\partial\theta_i$, and the proposal is
+$\theta'_i = \theta_i + \epsilon\, b_i$.  Because the gradient enters
+through a bounded logistic probability, large or noisy gradients cannot
+produce explosive proposals.  The MH log-ratio is
+
+$$
+\log r = \log\pi(\theta') - \log\pi(\theta)
+  + \sum_i \left[ \log \mathrm{logit}^{-1}(-\epsilon\, b_i\, g'_i)
+  - \log \mathrm{logit}^{-1}(\epsilon\, b_i\, g_i) \right],
+$$
+
+with $g'$ the gradient at the proposal.  The optimal acceptance rate is
+$\approx 0.574$, as for MALA.  When `epsilon = NULL`, log-$\epsilon$ is
+adapted by Robbins–Monro toward `alpha.star` during the first `A`
+iterations (step `delta * t^-0.6`, starting from $2.4/d^{1/6}$), then
+frozen; a scalar `epsilon` disables adaptation.
+
+**Specs**
+
+| Spec | Description |
+|------|-------------|
+| `A`          | Number of initial iterations in which `epsilon` is adapted, then frozen (default 1e7, clamped to `Iterations`). |
+| `alpha.star` | Target acceptance rate (recommended 0.574). |
+| `delta`      | Scales the Robbins–Monro adaptation step (default 1). |
+| `epsilon`    | Scalar step size, or `NULL` for adaptation. |
+
+```{r barker}
+Fit <- LaplacesDemon(Model, MyData, Initial.Values,
+  Algorithm = "Barker",
+  Specs     = list(A = 5000, alpha.star = 0.574,
+                   delta = 1, epsilon = NULL))
+```
+
+Requires **LaplacesDemon** >= 17.0.0.
 
 ## Stochastic Gradient Langevin Dynamics (`SGLD`)
 
@@ -1220,14 +1309,26 @@ Fit <- LaplacesDemon(Model, MyData, Initial.Values,
 dimension of the parameter space to change between iterations, enabling
 joint inference over model selection and parameters.  At each iteration
 a parameter is either added to or removed from the active set, with a
-binomial prior on model size.
+binomial prior on model size.  Note that `bin.n` caps the number of
+selected *selectable* parameters; always-included (non-selectable)
+parameters do not count against it.
+
+By default a birthed parameter is proposed from an auxiliary variable
+confined to $(-1,1)$, which is inefficient when the target has
+substantial mass beyond $|x| = 1$.  The optional `birth` spec
+(LaplacesDemon >= 17.0.0) selects a full-support alternative:
+`birth = list(dist = "norm", sd = s)` draws each birthed parameter
+independently from $\mathrm{N}(0, s^2)$ on all of $\mathbb{R}$, with the
+Green dimension-matching density adjusted accordingly.  Choose `sd`
+similar to the prior scale of the selectable parameters.
 
 **Specs**
 
 | Spec | Description |
 |------|-------------|
-| `bin.n`      | Binomial prior size $n$. |
+| `bin.n`      | Binomial prior size $n$ (cap on selected selectable parameters). |
 | `bin.p`      | Binomial prior probability $p$. |
+| `birth`      | Optional: `NULL` (default unit-ball birth, support $(-1,1)$) or `list(dist = "norm", sd = s)` for full-support $\mathrm{N}(0, s^2)$ births. |
 | `parm.p`     | Selection probabilities for each parameter (length $d$ vector). |
 | `selectable` | Binary vector: 1 = can be selected, 0 = always included. |
 | `selected`   | Binary vector indicating initial selection state. |
@@ -1236,6 +1337,16 @@ binomial prior on model size.
 Fit <- LaplacesDemon(Model, MyData, Initial.Values,
   Algorithm = "RJ",
   Specs     = list(bin.n = d, bin.p = 0.5,
+                   birth    = NULL,
+                   parm.p   = rep(0.5, d),
+                   selectable = rep(1, d),
+                   selected   = rep(1, d)))
+
+# Full-support births for a wide target (LaplacesDemon >= 17.0.0):
+Fit <- LaplacesDemon(Model, MyData, Initial.Values,
+  Algorithm = "RJ",
+  Specs     = list(bin.n = d, bin.p = 0.5,
+                   birth    = list(dist = "norm", sd = 3),
                    parm.p   = rep(0.5, d),
                    selectable = rep(1, d),
                    selected   = rep(1, d)))
@@ -1355,6 +1466,7 @@ introduces a bias that does not vanish at a fixed step size.
 | `AM`      | Adaptive Metropolis | No | Yes | No | ~23.4% | Yes |
 | `AMM`     | Adaptive-Mixture Metropolis | No | Yes | No | ~23.4% | Yes |
 | `AMWG`    | Adaptive MWG | No | Yes | No | ~44% | Yes |
+| `Barker`  | Barker Proposal | Yes | Yes | No | ~57.4% | Yes |
 | `CHARM`   | Componentwise Hit-And-Run MH | No | Optional | No | ~44% | Yes |
 | `DEMC`    | Differential Evolution MC | No | No | Yes | ~23.4% | Yes |
 | `DRAM`    | Delayed Rejection AM | No | Yes | No | ~23.4% | Yes |
@@ -1362,6 +1474,7 @@ introduces a bias that does not vanish at a fixed step size.
 | `ESS`     | Elliptical Slice Sampler | No | No | No | N/A | Yes |
 | `GG`      | Griddy-Gibbs | No | No | No | N/A | Yes |
 | `Gibbs`   | Gibbs Sampler | No | No | No | N/A | Yes |
+| `gHMC`    | Generalized HMC | Yes | Yes | No | ~80% | Yes |
 | `HARM`    | Hit-And-Run MH | No | Optional | No | ~23.4% | Yes |
 | `HMC`     | Hamiltonian MC | Yes | No | No | ~65% | Yes |
 | `HMCDA`   | HMC with Dual-Averaging | Yes | Yes | No | ~65% | Yes |
@@ -1396,6 +1509,7 @@ introduces a bias that does not vanish at a fixed step size.
 - **~44%** — the optimal rate for a univariate (componentwise) MH step on a Gaussian target (Roberts & Rosenthal 2001).  Used as the default target for Gibbs-style componentwise algorithms.
 - **~57.4%** — the optimal rate for the Metropolis-Adjusted Langevin Algorithm on a Gaussian target (Roberts & Rosenthal 1998).
 - **~65%** — the recommended target acceptance rate for HMC and NUTS (Hoffman & Gelman 2014), ensuring a good balance between step-size efficiency and acceptance.
+- **~80%** — the acceptance-rate safeguard target used by gHMC's single-chain ChEES adaptation (Hoffman & Sountsov 2022); with a fixed `epsilon` the observed rate depends on the step size and persistence.
 - **~50%** — the commonly used target for ensemble/AIES samplers.
 - **~25%** — the typical acceptance rate observed for the t-walk algorithm.
 - **N/A** — Gibbs and slice samplers do not use a Metropolis–Hastings acceptance step; every proposal is accepted by construction.
@@ -1429,6 +1543,12 @@ introduces a bias that does not vanish at a fixed step size.
 
 - **General purpose**: `NUTS` — nearly tuning-free, state-of-the-art
   gradient-based sampler.
+- **Nearly tuning-free alternative to NUTS**: `gHMC` — momentum
+  persistence plus ChEES step-size adaptation; a much simpler code path
+  than NUTS (no U-turn machinery), often comparable in efficiency.
+- **Heterogeneous scales / heavy tails**: `Barker` — robust
+  gradient-based alternative when MALA struggles because parameters
+  span orders of magnitude or the target has heavy tails.
 - **Fixed hyperparameters**: `HMC` — highly efficient when $\epsilon$
   and $L$ are well tuned.
 - **Big data**: `SGLD` — gradient estimated on minibatch.
@@ -1522,9 +1642,26 @@ Hoffman, M.D. and Gelman, A. (2014). "The No-U-Turn Sampler: Adaptively
 Setting Path Lengths in Hamiltonian Monte Carlo". *Journal of Machine
 Learning Research*, 15, 1593–1623.
 
+Hoffman, M.D., Radul, A., and Sountsov, P. (2021). "An Adaptive MCMC
+Scheme for Setting Trajectory Lengths in Hamiltonian Monte Carlo".
+*Proceedings of the 24th International Conference on Artificial
+Intelligence and Statistics (AISTATS)*, PMLR 130, 3907–3915.
+
+Hoffman, M.D. and Sountsov, P. (2022). "Tuning-Free Generalized
+Hamiltonian Monte Carlo". *Proceedings of the 25th International
+Conference on Artificial Intelligence and Statistics (AISTATS)*,
+PMLR 151, 7799–7813.
+
+Horowitz, A.M. (1991). "A Generalized Guided Monte Carlo Algorithm".
+*Physics Letters B*, 268, 247–252.
+
 Liu, J., Liang, F., and Wong, W. (2000). "The Multiple-Try Method and
 Local Optimization in Metropolis Sampling". *Journal of the American
 Statistical Association*, 95, 121–134.
+
+Livingstone, S. and Zanella, G. (2022). "The Barker Proposal: Combining
+Robustness and Efficiency in Gradient-Based MCMC". *Journal of the Royal
+Statistical Society: Series B*, 84(2), 496–523.
 
 Metropolis, N., Rosenbluth, A.W., Rosenbluth, M.N., and Teller, E. (1953).
 "Equation of State Calculations by Fast Computing Machines". *Journal of

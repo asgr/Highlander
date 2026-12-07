@@ -12,8 +12,8 @@ is returned with placeholder values and an informative message is printed
 to guide the user.
 }
 \usage{
-Specs_help(Algorithm = 'DRAM', Data = NULL, Lowlander = NULL,
-  Iterations = NULL, Thinning = 1, ...)
+Specs_help(..., Algorithm = 'DRAM', Data = NULL, Lowlander = NULL,
+  Iterations = NULL, Thinning = 1)
 }
 \arguments{
   \item{Algorithm}{
@@ -21,10 +21,11 @@ Character scalar; the short algorithm name recognised by
 \code{\link[LaplacesDemon]{LaplacesDemon}}, e.g. \option{DRAM},
 \option{CHARM}, \option{AIES}, \option{MWG}. Defaults to \option{DRAM}
 (matching \code{\link{Highlander}}). Supported values
-are: ADMG, AFSS, AGG, AHMC, AIES, AM, AMM, AMWG, CHARM, DEMC, DRAM, DRM,
-ESS, GG, Gibbs, HARM, HMC, HMCDA, IM, INCA, MALA, MCMCMC, MTM, MWG, NUTS,
-OHSS, pCN, RAM, RDMH, Refractive, RJ, RSS, RWM, SAMWG, SGLD, Slice, SMWG,
-THMC, twalk, UESS, USAMWG, USMWG.
+are: ADMG, AFSS, AGG, AHMC, AIES, AM, AMM, AMWG, Barker, CHARM, DEMC, DRAM,
+DRM, ESS, GG, gHMC, Gibbs, HARM, HMC, HMCDA, IM, INCA, MALA, MCMCMC, MTM,
+MWG, NUTS, OHSS, pCN, RAM, RDMH, Refractive, RJ, RSS, RWM, SAMWG, SGLD,
+Slice, SMWG, THMC, twalk, UESS, USAMWG, USMWG. \option{Barker} and
+\option{gHMC} require \pkg{LaplacesDemon} >= 17.0.0.
 }
   \item{Data}{
 List; used to determine the number of parameters from \code{Data$parm.names},
@@ -60,7 +61,13 @@ only for sizing DEMC's \option{Z} array. Defaults to 1.
   \item{\dots}{
 Named values used to override the defaults for a particular algorithm. See
 Examples. Names that do not correspond to an element of that algorithm's
-\code{Specs} produce a warning rather than being silently ignored.
+\code{Specs} produce a warning rather than being silently ignored. The
+first unnamed arguments are matched positionally to \code{Algorithm},
+\code{Data}, \code{Lowlander}, \code{Iterations}, \code{Thinning}, as
+before; the named arguments must be given by their exact names (partial
+matching is deliberately disabled, so that Specs overrides such as
+\code{A = 5000} or \code{L = 20} are not swallowed by the \code{Algorithm}
+and \code{Lowlander} formals).
 }
 }
 \details{
@@ -82,7 +89,23 @@ The \option{RJ} template is sized to the parameter count when \code{Data}
 Note that \code{bin.n} caps the number of selected \emph{selectable}
 parameters; always-included (non-selectable) parameters do not count
 against it. Override \code{selectable}, \code{selected}, \code{bin.n} and
-\code{parm.p} for real variable-selection problems.
+\code{parm.p} for real variable-selection problems. The template also
+includes \code{birth = NULL}, which keeps the default unit-ball birth
+distribution (support \eqn{(-1,1)}); for targets with appreciable mass
+beyond \eqn{|x| = 1}, pass
+\code{birth = list(dist = 'norm', sd = s)} for full-support
+\eqn{N(0, s^2)} births (\pkg{LaplacesDemon} >= 17.0.0).
+
+\option{Barker} returns \code{list(A = 1e7, alpha.star = 0.574, delta = 1,
+epsilon = NULL)} and \option{gHMC} returns \code{list(epsilon = NULL,
+Lmax = 10, alpha = 0.9, A = 1e7)}, mirroring the \code{LaplacesDemon}
+defaults. For both, \code{epsilon = NULL} enables step-size adaptation
+(Robbins-Monro toward \code{alpha.star} for Barker; ChEES for gHMC) during
+the first \code{A} iterations, after which the step size is frozen;
+\code{LaplacesDemon} clamps \code{A} to \code{Iterations}, so the default
+adapts for the whole run. Override \code{A} (e.g. to half the run length)
+to reserve unadapted iterations, or pass a scalar \code{epsilon} to disable
+adaptation entirely.
 
 \subsection{Adaptive Metropolis start}{
 For \option{AM}, \option{AMM}, \option{DRAM} and \option{INCA},
@@ -173,6 +196,11 @@ Specs_help('AM')
 
 # Metropolis-within-Gibbs:
 Specs_help('MWG')
+
+# Gradient-based samplers (LaplacesDemon >= 17.0.0); epsilon = NULL tunes
+# the step size adaptively:
+Specs_help('Barker')
+Specs_help('gHMC', Iterations = 10000, A = 5000)
 
 # Algorithms with no Specs return NULL:
 Specs_help('DRM')

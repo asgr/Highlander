@@ -1,7 +1,32 @@
 # Highlander (development)
 
+## New features
+
+* `Specs_help()` supports the new **Barker** (Barker proposal) and
+  **gHMC** (generalized HMC with ChEES step-size adaptation) samplers
+  added in LaplacesDemon 17.0.0, returning their full default Specs
+  (`epsilon = NULL` enables step-size adaptation). Both are
+  gradient-based; Barker is robust to heterogeneous parameter scales,
+  gHMC is a nearly tuning-free alternative to NUTS.
+* `Specs_help()`'s RJ template now includes `birth = NULL` (the default
+  unit-ball birth distribution). Pass
+  `birth = list(dist = 'norm', sd = s)` for full-support N(0, s^2)
+  births, which is more efficient when the target has substantial mass
+  outside (-1, 1) (LaplacesDemon >= 17.0.0).
+* The *MCMC Algorithms in LaplacesDemon* vignette documents Barker,
+  gHMC, and the RJ `birth` option.
+
 ## Bug fixes
 
+* `Specs_help()` no longer lets R's partial argument matching swallow
+  Specs overrides: `A = 5000` was bound to the `Algorithm` formal (and
+  `L = 20` to `Lowlander`), shifting every positional argument and
+  crashing with "$ operator is invalid for atomic vectors". This
+  affected every algorithm with an `A` spec (AFSS, HMCDA, MALA, NUTS,
+  OHSS, UESS, and the new Barker/gHMC) or `L` spec (HMC, AHMC, THMC).
+  The signature is now `Specs_help(..., Algorithm, Data, ...)` with
+  positional compatibility preserved; named arguments must use exact
+  names.
 * `Specs_help()` now passes a user-supplied `alpha.star` through for CHARM
   and HARM instead of replacing it with a hardcoded 0.234. Previously
   `Specs_help('CHARM', alpha.star = 0.44)` silently ran adaptive CHARM at

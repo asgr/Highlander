@@ -1,5 +1,5 @@
-Specs_help = function(Algorithm = 'DRAM', Data = NULL, Lowlander = NULL,
-                      Iterations = NULL, Thinning = 1, ...) {
+Specs_help = function(..., Algorithm = 'DRAM', Data = NULL, Lowlander = NULL,
+                      Iterations = NULL, Thinning = 1) {
   # Returns the default Specs list for the given LaplacesDemon Algorithm name.
   # For algorithms that require user-supplied values (no built-in defaults),
   # a template list is returned with placeholder values and a message is
@@ -10,6 +10,26 @@ Specs_help = function(Algorithm = 'DRAM', Data = NULL, Lowlander = NULL,
   # the usual cause of out-of-bounds failures on restricted likelihoods.
 
   dots = list(...)
+
+  # With ... first, R cannot partial-match Specs overrides onto the named
+  # formals: A = 5000 used to bind to Algorithm (and L = 20 to Lowlander),
+  # shifting every positional argument and crashing on Data$parm.names.
+  # Restore positional usage by filling unsupplied formals from unnamed
+  # dots, in the historical argument order.
+  nm = names(dots)
+  if (is.null(nm)) nm = rep('', length(dots))
+  pos = which(nm == '')
+  if (length(pos)) {
+    targets = c('Algorithm', 'Data', 'Lowlander', 'Iterations', 'Thinning')
+    supplied = c(!missing(Algorithm), !missing(Data), !missing(Lowlander),
+                 !missing(Iterations), !missing(Thinning))
+    targets = targets[!supplied]
+    if (length(pos) > length(targets)) {
+      stop('Too many positional arguments supplied to Specs_help.')
+    }
+    for (k in seq_along(pos)) assign(targets[k], dots[[pos[k]]])
+    dots = dots[-pos]
+  }
 
   # Number of parameters, from whichever source is available.
   Npar = NULL
@@ -165,6 +185,14 @@ Specs_help = function(Algorithm = 'DRAM', Data = NULL, Lowlander = NULL,
     # Adaptive Metropolis-within-Gibbs
     Specs_list = list(B = NULL, n = 0, Periodicity = 50)
 
+  } else if (Algorithm == 'Barker') {
+    # Barker Proposal (Livingstone & Zanella 2022). Gradient-based like MALA
+    # but robust to heterogeneous parameter scales. epsilon = NULL lets
+    # LaplacesDemon adapt it toward alpha.star for the first A iterations,
+    # then freeze; a scalar epsilon disables adaptation. All four names are
+    # required when Specs is supplied, so return the full default list.
+    Specs_list = list(A = 1e7, alpha.star = 0.574, delta = 1, epsilon = NULL)
+
   } else if (Algorithm == 'CHARM') {
     # Componentwise Hit-And-Run Metropolis. NULL keeps LaplacesDemon's own
     # default (alpha.star = NA, the non-adaptive branch). A user-supplied
@@ -234,6 +262,15 @@ Specs_help = function(Algorithm = 'DRAM', Data = NULL, Lowlander = NULL,
     }
     Specs_list = list(Grid = Grid, dparm = NULL, CPUs = 1,
                 Packages = NULL, Dyn.libs = NULL)
+
+  } else if (Algorithm == 'gHMC') {
+    # Generalized HMC: partial momentum refreshment (alpha) plus randomized
+    # trajectory length (L ~ U{1,...,Lmax}), identity mass matrix.
+    # epsilon = NULL lets ChEES tune the step size for the first A iterations
+    # (clamped to Iterations by LaplacesDemon), then freeze; a scalar epsilon
+    # disables adaptation. alpha = 0 reduces to standard HMC with a random
+    # trajectory length. All four names are required when Specs is supplied.
+    Specs_list = list(epsilon = NULL, Lmax = 10, alpha = 0.9, A = 1e7)
 
   } else if (Algorithm == 'Gibbs') {
     # Gibbs Sampler (FC must be a function; MWG is optional)
@@ -335,13 +372,16 @@ Specs_help = function(Algorithm = 'DRAM', Data = NULL, Lowlander = NULL,
     # parameters (non-selectable parameters are always in the model and do
     # not count against it). The template makes every parameter selectable
     # and starts with one selected; override selectable/selected/bin.n/
-    # parm.p for real variable-selection problems.
+    # parm.p for real variable-selection problems. birth = NULL keeps the
+    # default unit-ball birth (support (-1,1)); for wide targets pass
+    # birth = list(dist = 'norm', sd = s) for full-support N(0, s^2) births.
     message('RJ requires user-supplied Specs. Returning template sized to ',
             if (is.null(Npar)) '1 parameter (pass Data to size it)' else paste(Npar, 'parameters'),
             ': all selectable, bin.n = ', if (is.null(Npar)) 1 else Npar, '.')
     npar = if (is.null(Npar)) 1L else Npar
-    Specs_list = list(bin.n = npar, bin.p = 0.5, parm.p = rep(0.5, npar),
-                selectable = rep(1, npar), selected = c(1, rep(0, npar - 1L)))
+    Specs_list = list(bin.n = npar, bin.p = 0.5, birth = NULL,
+                parm.p = rep(0.5, npar), selectable = rep(1, npar),
+                selected = c(1, rep(0, npar - 1L)))
 
   } else if (Algorithm == 'RSS') {
     # Reflective Slice Sampler (Specs required – no default)

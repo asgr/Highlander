@@ -90,3 +90,73 @@ test_that("Specs_help scales Griddy-Gibbs grids to plausible bounds", {
   expect_equal(specs$Grid[[1]][length(specs$Grid[[1]])], 0.75)
   expect_null(specs$dparm)
 })
+
+test_that("Specs_help supports Barker and gHMC defaults and overrides", {
+  data <- list(parm.names = c("first", "second"))
+
+  barker <- Specs_help("Barker", data)
+  expect_equal(barker, list(A = 1e7, alpha.star = 0.574, delta = 1,
+                            epsilon = NULL))
+
+  ghmc <- Specs_help("gHMC", data)
+  expect_equal(ghmc, list(epsilon = NULL, Lmax = 10, alpha = 0.9, A = 1e7))
+
+  # NULL epsilon survives the dots-merge (list assignment must not delete it).
+  expect_null(Specs_help("Barker", data, epsilon = NULL)$epsilon)
+  expect_null(Specs_help("gHMC", data, epsilon = NULL)$epsilon)
+
+  # Overrides pass through.
+  b <- Specs_help("Barker", data, A = 5000, epsilon = 0.5)
+  expect_equal(b$A, 5000)
+  expect_equal(b$epsilon, 0.5)
+  g <- Specs_help("gHMC", data, Lmax = 20, alpha = 0)
+  expect_equal(g$Lmax, 20)
+  expect_equal(g$alpha, 0)
+
+  # Typos warn rather than silently dropping.
+  expect_warning(Specs_help("gHMC", data, LMax = 20), "unknown argument")
+
+  # The returned Specs must be accepted by LaplacesDemon itself (>= 17.0.0).
+  skip_if_not_installed("LaplacesDemon", minimum_version = "17.0.0")
+  Model <- function(parm, Data) {
+    LP <- sum(dnorm(parm, log = TRUE))
+    list(LP = LP, Dev = -2 * LP, Monitor = LP, yhat = NULL, parm = parm)
+  }
+  DataLD <- list(parm.names = c("first", "second"), mon.names = "LP", N = 2)
+  for (alg in c("Barker", "gHMC")) {
+    fit <- LaplacesDemon::LaplacesDemon(Model, DataLD, c(0, 0),
+             Iterations = 50, Thinning = 1, Algorithm = alg,
+             Specs = Specs_help(alg, DataLD), Status = 1000,
+             LogFile = tempfile())
+    expect_true(all(is.finite(fit$Dev)))
+  }
+})
+
+test_that("Specs_help does not partial-match Specs overrides onto formals", {
+  data <- list(parm.names = c("first", "second"))
+
+  # A= used to bind to Algorithm, L= to Lowlander, shifting positional args.
+  expect_equal(Specs_help("NUTS", data, A = 100)$A, 100)
+  expect_equal(Specs_help("HMC", data, L = 20)$L, 20)
+  expect_equal(Specs_help("AFSS", data, A = 50)$A, 50)
+
+  # Positional compatibility: Algorithm and Data still work unnamed,
+  # including after an exact-named formal.
+  expect_equal(Specs_help("DRAM", data, Adaptive = 20)$Adaptive, 20)
+  expect_equal(Specs_help(Algorithm = "DRAM", data, Adaptive = 20)$Adaptive, 20)
+  expect_equal(Specs_help("DEMC", data, Iterations = 12, Thinning = 2,
+                          Nc = 4)$Nc, 4)
+  expect_error(Specs_help("DRAM", data, NULL, NULL, NULL, NULL),
+               "Too many positional")
+})
+
+test_that("Specs_help RJ template exposes the birth option", {
+  data <- list(parm.names = c("first", "second"))
+  specs <- suppressMessages(Specs_help("RJ", data))
+  expect_true("birth" %in% names(specs))
+  expect_null(specs$birth)
+
+  b <- list(dist = "norm", sd = 3)
+  specs <- suppressMessages(Specs_help("RJ", data, birth = b))
+  expect_equal(specs$birth, b)
+})
