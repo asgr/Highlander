@@ -70,7 +70,19 @@ the user to supply all \code{Specs} values (e.g. \option{AIES},
 \option{NUTS}, \option{SGLD}), a template list with sensible placeholder
 values is returned and a message is printed advising the user of what must
 be filled in. The algorithms \option{DRM} and \option{RDMH} do not use a
-\code{Specs} argument, so \code{NULL} is returned.
+\code{Specs} argument, so \code{NULL} is returned. \option{CHARM} and
+\option{HARM} also return \code{NULL} by default (their non-adaptive
+branch); supplying \code{alpha.star} enables adaptation and the value is
+passed through unchanged. For \option{HARM}, supplying only \code{B}
+(blocks) keeps the non-adaptive branch (\code{alpha.star = NA}).
+
+The \option{RJ} template is sized to the parameter count when \code{Data}
+(or a \option{Lowlander} object) is supplied: every parameter is selectable,
+\code{bin.n} equals the parameter count, and one parameter starts selected.
+Note that \code{bin.n} caps the number of selected \emph{selectable}
+parameters; always-included (non-selectable) parameters do not count
+against it. Override \code{selectable}, \code{selected}, \code{bin.n} and
+\code{parm.p} for real variable-selection problems.
 
 \subsection{Adaptive Metropolis start}{
 For \option{AM}, \option{AMM}, \option{DRAM} and \option{INCA},
@@ -147,10 +159,11 @@ Aaron Robotham
 \examples{
 # Default algorithm (DRAM); pass Iterations so adaptation starts mid-run:
 Specs_help('DRAM', Iterations = 1000)
-# CHARM (the pre-0.5.0 default):
+# CHARM (the pre-0.5.0 default); NULL keeps the non-adaptive branch:
 Specs_help('CHARM')
-# Use a non-default NA alpha.star (0.234 is suggested for multi-variate sampling):
-Specs_help('CHARM', alpha.star=0.234)
+# Supply alpha.star to enable adaptive CHARM (0.44 is a common componentwise
+# target); the value is passed through as given:
+Specs_help('CHARM', alpha.star = 0.44)
 
 # Affine-Invariant Ensemble Sampler:
 Specs_help('AIES')

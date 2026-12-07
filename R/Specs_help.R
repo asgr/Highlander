@@ -166,9 +166,12 @@ Specs_help = function(Algorithm = 'DRAM', Data = NULL, Lowlander = NULL,
     Specs_list = list(B = NULL, n = 0, Periodicity = 50)
 
   } else if (Algorithm == 'CHARM') {
-    # Componentwise Hit-And-Run Metropolis
+    # Componentwise Hit-And-Run Metropolis. NULL keeps LaplacesDemon's own
+    # default (alpha.star = NA, the non-adaptive branch). A user-supplied
+    # alpha.star enables adaptation and must be passed through, not replaced
+    # by a hardcoded target.
     if('alpha.star' %in% names(dots)){
-      Specs_list = list(alpha.star = 0.234)
+      Specs_list = list(alpha.star = dots[['alpha.star']])
     }else{
       Specs_list = NULL
     }
@@ -238,9 +241,14 @@ Specs_help = function(Algorithm = 'DRAM', Data = NULL, Lowlander = NULL,
     Specs_list = list(FC = NULL, MWG = NULL)
 
   } else if (Algorithm == 'HARM') {
-    # Hit-And-Run Metropolis
+    # Hit-And-Run Metropolis. NULL keeps LaplacesDemon's own default
+    # (alpha.star = NA, non-adaptive). User-supplied alpha.star (enables
+    # adaptation) and B (blocking) must be passed through; B alone must not
+    # silently turn adaptation on.
     if(any(c('alpha.star', 'B') %in% names(dots))){
-      Specs_list = list(alpha.star = 0.234, B = NULL)
+      Specs_list = list(alpha.star = if('alpha.star' %in% names(dots))
+                        dots[['alpha.star']] else NA,
+                      B = if('B' %in% names(dots)) dots[['B']] else NULL)
     }else{
       Specs_list = NULL
     }
@@ -320,10 +328,20 @@ Specs_help = function(Algorithm = 'DRAM', Data = NULL, Lowlander = NULL,
     Specs_list = list(Adaptive = 1, m = 2, w = 0.1, r = 1.3)
 
   } else if (Algorithm == 'RJ') {
-    # Reversible-Jump (Specs required – no default)
-    message('RJ requires user-supplied Specs. Returning template.')
-    Specs_list = list(bin.n = 1, bin.p = 0.5, parm.p = 0.5,
-                selectable = NULL, selected = NULL)
+    # Reversible-Jump (Specs required – no default). Size the template to
+    # Npar when known: LaplacesDemon hard-stops on length mismatches, and
+    # NULL selectable/selected are silently rewritten to all-ones there.
+    # bin.n is the size-prior cap on the number of SELECTED SELECTABLE
+    # parameters (non-selectable parameters are always in the model and do
+    # not count against it). The template makes every parameter selectable
+    # and starts with one selected; override selectable/selected/bin.n/
+    # parm.p for real variable-selection problems.
+    message('RJ requires user-supplied Specs. Returning template sized to ',
+            if (is.null(Npar)) '1 parameter (pass Data to size it)' else paste(Npar, 'parameters'),
+            ': all selectable, bin.n = ', if (is.null(Npar)) 1 else Npar, '.')
+    npar = if (is.null(Npar)) 1L else Npar
+    Specs_list = list(bin.n = npar, bin.p = 0.5, parm.p = rep(0.5, npar),
+                selectable = rep(1, npar), selected = c(1, rep(0, npar - 1L)))
 
   } else if (Algorithm == 'RSS') {
     # Reflective Slice Sampler (Specs required – no default)

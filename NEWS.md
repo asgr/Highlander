@@ -1,3 +1,22 @@
+# Highlander (development)
+
+## Bug fixes
+
+* `Specs_help()` now passes a user-supplied `alpha.star` through for CHARM
+  and HARM instead of replacing it with a hardcoded 0.234. Previously
+  `Specs_help('CHARM', alpha.star = 0.44)` silently ran adaptive CHARM at
+  0.234. For HARM, supplying only `B` (blocks) no longer silently enables
+  adaptation: `alpha.star` stays `NA` (the non-adaptive branch) unless
+  explicitly given. With no arguments both still return `NULL`.
+* `Specs_help()`'s RJ template is now sized to the parameter count (from
+  `Data` or a Lowlander object): `parm.p`, `selectable` and `selected` are
+  vectors of the right length and `bin.n` equals the parameter count.
+  The old scalar/`NULL` template hit LaplacesDemon's length rewrites and
+  its `bin.n = 1` cap made the setup degenerate. Note that in corrected
+  LaplacesDemon (>= 16.1.8 with the sampler fixes), `bin.n` caps the number
+  of selected *selectable* parameters; non-selectable parameters do not
+  count against it.
+
 # Highlander 0.5.0
 
 ## Breaking changes
