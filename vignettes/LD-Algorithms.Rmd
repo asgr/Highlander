@@ -155,11 +155,14 @@ usual thing is simply to hand its output to `Highlander`:
 
 ```{r specs-help-lowlander, eval=FALSE}
 # Lowlander wants a single number per sample, so pull the scalar out of the
-# LaplacesDemon-style list that mylikefunc returns.
-intervals = Lowlander(lower, upper, Data = Data, liketype = 'min',
+# LaplacesDemon-style list that mylikefunc returns. $LP is a log-posterior,
+# so the samples to keep are the LARGEST ones: liketype = 'max' for both
+# calls. (Left NULL, Lowlander infers this from the sample values; 'min'
+# here would silently keep the worst samples.)
+intervals = Lowlander(lower, upper, Data = Data, liketype = 'max',
                       likefunc = function(parm, Data) mylikefunc(parm, Data)$LP)
 
-Highlander(Data = Data, likefunc = mylikefunc, liketype = 'min',
+Highlander(Data = Data, likefunc = mylikefunc, liketype = 'max',
            Lowlander = intervals, Algorithm = "AIES")
 ```
 
@@ -174,7 +177,11 @@ the `$LP` wrapper, so wrap the function and select the element you want, as
 above.
 The two `liketype` arguments are separate decisions even when they happen to
 agree: `Lowlander`'s refers to the scalar you extracted, while `Highlander`'s
-refers to how it should interpret `mylikefunc`'s `LP` field.
+refers to how it should interpret `mylikefunc`'s `LP` field. For the `$LP`
+wrapper above both should be `'max'`, since `LP` is a log-posterior. Leaving
+`liketype` NULL lets each function infer it: `Highlander` infers from the
+output type, and `Lowlander` from the sample values (deeply negative values
+mean a log-posterior to maximise, not a cost to minimise).
 
 That single `Lowlander` argument seeds `Specs` and fills in `parm`, `lower` and
 `upper` wherever they were left `NULL`, so `intervals$best` and `intervals$lower`

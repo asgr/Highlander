@@ -13,7 +13,7 @@ tightened bounds equal to the column-wise min/max of the most plausible
 }
 \usage{
 Lowlander(lower, upper, Data, likefunc, Nsamp = 'auto', pcut = 0.1, sigcut = NULL,
-  corcut = 0, liketype = 'min', parm.names = NULL, seed = 666, latin = NULL, ncores = 1)
+  corcut = 0, liketype = NULL, parm.names = NULL, seed = 666, latin = NULL, ncores = 1)
 }
 \arguments{
   \item{lower}{
@@ -40,9 +40,13 @@ offending samples, so an \code{LD}-style function needs wrapping, e.g.
 \option{liketype} below refers to that extracted scalar.
 }
   \item{Nsamp}{
-Positive integer scalar; number of Latin-hypercube samples to draw. Default 'auto' will
-scale the number of paramters (i.e. length of \option{lower}) by x50 or use 2000
-(whichever is smaller). You probably do not want to go a lot lower than this threshold practically.
+Positive integer scalar or 'auto'; number of Latin-hypercube samples to draw.
+Default 'auto' scales with the number of parameters (i.e. length of
+\option{lower}) by x50, capped at 2000. Note the shrink needs at least
+\code{Npar + 2} kept samples, and roughly \code{pcut * Nsamp} are kept, so a
+fixed \option{Nsamp} that works in low dimensions can fail in higher ones:
+\option{Nsamp} must be at least \code{ceiling((Npar + 2) / pcut)} (the error
+message computes this for you).
 }
   \item{pcut}{
 Numeric scalar strictly in [0-1]; fraction of samples to \emph{keep}. The
@@ -65,10 +69,17 @@ means this test is not required, but the output \option{cor_data} still contains
 correlation matrix that allows users to inspect the covariance post running \code{Lowlander}.
 }
   \item{liketype}{
-Character scalar; \code{'min'} (default) keeps the \option{pcut} fraction of
-samples with the \emph{smallest} \option{likefunc} values (Chi^2 / cost
-convention). \code{'max'} keeps the fraction with the \emph{largest} values
-(log-likelihood convention).
+Character scalar or NULL (default); \code{'min'} keeps the \option{pcut}
+fraction of samples with the \emph{smallest} \option{likefunc} values
+(Chi^2 / cost convention), \code{'max'} keeps the fraction with the
+\emph{largest} values (log-likelihood convention). If NULL, it is inferred
+from the sample values with a message: any finite value below -2 implies a
+log-likelihood/log-posterior (costs are bounded below by ~0), so
+\code{'max'} is assumed; otherwise \code{'min'} is assumed. The inference
+cannot distinguish an entirely non-negative log-likelihood from a cost, so
+pass \code{liketype} explicitly whenever the convention is known — in
+particular use \code{'max'} when wrapping an LD-style function to return
+\code{$LP}, or the worst samples would be kept.
 }
   \item{parm.names}{
 Character vector; optional vector of parameter names to produce easier to interpret outputs.
@@ -100,6 +111,8 @@ The workflow is:
   \item Map each column \emph{j} to physical coordinates:
         \code{lower[j] + latin[,j] * (upper[j] - lower[j])}.
   \item Evaluate \option{likefunc} at each row in parallel.
+  \item Resolve \option{liketype}: if NULL, infer it from the sample values
+        (see above) and say which convention was assumed.
   \item Compute the quantile threshold at \option{pcut} (or \code{1-pcut}
         for \code{liketype='max'}) with \code{na.rm = TRUE}.
   \item Keep indices whose \option{likefunc} value is at or below (min) /
@@ -150,7 +163,7 @@ Ndata = length(Data)
 
 result = Lowlander(
   lower = rep(0, Ndata), upper = rep(10, Ndata), Data = Data, likefunc = likefunc,
-  Nsamp = 1000, pcut = 0.05, likefunc = likefunc, Data = Data, liketype = 'min'
+  Nsamp = 1000, pcut = 0.05, liketype = 'min'
 )
 
 # New bounds should be tighter and centred near c(2, 5):

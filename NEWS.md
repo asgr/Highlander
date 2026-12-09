@@ -1,5 +1,27 @@
 # Highlander (development)
 
+## Bug fixes
+
+* `Lowlander()`'s `liketype` now defaults to `NULL` (auto-detect) instead
+  of `'min'`. The old default silently kept the *worst* samples whenever
+  users followed the documented pattern of wrapping an LD-style function
+  to return `$LP`: LP is a log-posterior to maximise, but `'min'` kept the
+  smallest values (measured: best-sample LP of -1.5e9 instead of -106 on
+  an 8-parameter ProSpect mock). With `NULL`, Lowlander infers the
+  convention from the sample values — any finite value below -2 implies a
+  log-likelihood (Chi^2-style costs are bounded below by ~0) — and
+  messages which convention it assumed. Explicit `'min'`/`'max'` behave
+  exactly as before. The *MCMC Algorithms in LaplacesDemon* vignette's
+  seeding example now uses `'max'` for the `$LP` wrapper.
+* `Lowlander()`'s "too few plausible points kept" error now computes the
+  design that would work: it names `ceiling((Npar + 2) / pcut)` as the
+  minimum `Nsamp` and shows what `'auto'` would draw. A fixed `Nsamp`
+  that works at 8 parameters can fail at 16 (keeps ~`pcut * Nsamp`
+  points but needs `Npar + 2`), and the old message ("Try increasing
+  Nsamp or pcut") did not say by how much.
+* Fixed a duplicated `likefunc`/`Data` argument in the `Lowlander()`
+  help-page example, which errored if run as written.
+
 ## New features
 
 * `Specs_help()` supports the new **Barker** (Barker proposal) and

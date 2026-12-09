@@ -1,5 +1,5 @@
 Lowlander = function(lower, upper, Data, likefunc, Nsamp = 'auto', pcut = 0.1,
-                     sigcut = NULL, corcut = 0, liketype = 'min', parm.names = NULL,
+                     sigcut = NULL, corcut = 0, liketype = NULL, parm.names = NULL,
                      seed = 666, latin = NULL, ncores = 1L) {
 
   # Input validation
@@ -127,6 +127,35 @@ Lowlander = function(lower, upper, Data, likefunc, Nsamp = 'auto', pcut = 0.1,
   }
   output = unlist(raw)
 
+  # liketype refers to the scalar likefunc returned. Left NULL it is inferred
+  # from the sample values: Chi^2-style costs are bounded below by ~0, while
+  # log-likelihood/log-posterior scalars (e.g. the documented $LP wrapper) go
+  # deeply negative on out-of-region draws, so any value below -2 means we
+  # must maximise. The old hardcoded 'min' default silently kept the WORST
+  # samples for exactly that wrapper. Values that never dip below -2 are
+  # ambiguous (a near-optimum log-likelihood can be entirely positive), so
+  # 'min' is still assumed there but the assumption is stated, not hidden.
+  if (is.null(liketype)) {
+    finite_out = output[is.finite(output)]
+    if (length(finite_out) > 0 && min(finite_out) < -2) {
+      liketype = 'max'
+      message("Lowlander: likefunc values reach ", round(min(finite_out), 2),
+              ", which looks like a log-likelihood/log-posterior rather than a ",
+              "Chi^2-style cost, so liketype = 'max' was assumed (keeping the ",
+              "largest values). Pass liketype = 'min' explicitly if smaller ",
+              "values are better.")
+    } else {
+      liketype = 'min'
+      message("Lowlander: liketype = 'min' assumed (keeping the smallest ",
+              "likefunc values, the Chi^2/cost convention). If likefunc ",
+              "returns a log-likelihood/log-posterior, pass liketype = 'max' ",
+              "instead, or the WORST samples will be kept.")
+    }
+  }
+  if (length(liketype) != 1L || !liketype %in% c('min', 'max')) {
+    stop("'liketype' must be 'min' or 'max' (or NULL to auto-detect).")
+  }
+
   # Determine which samples to keep based on quantile cut
   good = is.finite(output)
   output_good = output[good]
@@ -149,21 +178,29 @@ Lowlander = function(lower, upper, Data, likefunc, Nsamp = 'auto', pcut = 0.1,
     cutval = as.numeric(quantile(output_good, pcut, na.rm = TRUE))
     keep = which(output <= cutval & good) #this is correct since we want IDs rel to original output rowID
     best = latin_mod_good[which.min(output_good),]
-  } else if (liketype == 'max') {
+  } else {
     cutval = as.numeric(quantile(output_good, 1 - pcut, na.rm = TRUE))
     keep = which(output >= cutval & good) #this is correct since we want IDs rel to original output rowID
     best = latin_mod_good[which.max(output_good),]
-  } else {
-    stop("'liketype' must be 'min' or 'max'.")
   }
 
   # Ensure enough kept points to shrink the parameter space safely.
   # Need at least Npar + 2 points so that min/max bounds differ from each other
-  # across all Npar dimensions and there is room to shrink.
-  if (length(keep) < Npar + 2L) {
+  # across all Npar dimensions and there is room to shrink. The expected keep
+  # count is pcut x Nsamp, so name the design that would clear the bar rather
+  # than a bare "increase Nsamp or pcut": a fixed Nsamp that works at 8
+  # parameters can fail at 16 for exactly this reason.
+  need = Npar + 2L
+  if (length(keep) < need) {
+    nsamp_needed = ceiling(need / pcut)
     stop(paste0("Too few plausible points kept (", length(keep), ") to shrink safely; ",
-                "need at least Npar + 2 = ", Npar + 2L, ". ",
-                "Try increasing Nsamp or pcut."))
+                "need at least Npar + 2 = ", need, ". ",
+                "With pcut = ", pcut, " the design must draw at least ceiling((",
+                "Npar + 2) / pcut) = ", nsamp_needed,
+                " samples (fewer if many samples are non-finite). Use Nsamp = ",
+                nsamp_needed, " or larger, or Nsamp = 'auto' (",
+                min(50L * Npar, 2000L), " for Npar = ", Npar,
+                "), or raise pcut (current ", pcut, ")."))
   }
 
   kept_pars = latin_mod[keep, , drop = FALSE]
