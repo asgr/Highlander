@@ -32,6 +32,15 @@
   verified). A usable Lowlander still seeds from the kept samples, and
   no Lowlander at all still leaves `Z = NULL` as before.
 
+## Dependency cleanup
+
+* Removed the unused `ParmOff` dependency from `Imports:` and
+  `NAMESPACE`. Nothing in the package calls it: it was added in a
+  NAMESPACE-only commit after the code that used it had gone.
+  `ProSpectSEDlike` still needs ParmOff, but that is ProSpect's
+  dependency to declare, not Highlander's, and the Quick-Fit vignette
+  no longer loads it explicitly.
+
 ## New features
 
 * `Specs_help()` supports the new **Barker** (Barker proposal) and

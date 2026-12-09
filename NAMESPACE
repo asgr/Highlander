@@ -2,7 +2,6 @@ exportPattern("^[[:alpha:]]+")
 
 import("LaplacesDemon")
 import("cmaeshpc")
-import("ParmOff")
 
 importFrom("stats", "quantile", "cor", "pnorm", "approx", "rnorm")
 importFrom("numDeriv", "hessian")
