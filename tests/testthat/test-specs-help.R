@@ -61,6 +61,43 @@ test_that("Specs_help passes user alpha.star through for CHARM and HARM", {
   expect_equal(harm$B, b)
 })
 
+test_that("Specs_help spreads walkers through the box when kept samples are unusable", {
+  data <- list(parm.names = c("first", "second"))
+  # A Lowlander object whose kept outputs are all non-finite: Lowlander_Z
+  # returns NULL. Previously Z stayed NULL and LaplacesDemon fell back to
+  # GIV(), which aborts on restricted likelihoods ("NAs are not allowed in
+  # subscripted assignments"). The fallback must give in-bounds, distinct
+  # walkers instead.
+  dead <- lowlander_fixture()
+  dead$output[] <- Inf
+
+  aies <- suppressWarnings(suppressMessages(
+    Specs_help("AIES", data, Lowlander = dead)))
+  expect_false(is.null(aies$Z))
+  expect_equal(dim(aies$Z), c(aies$Nc, 2))
+  expect_true(all(aies$Z[, 1] >= dead$lower[1] & aies$Z[, 1] <= dead$upper[1]))
+  expect_true(all(aies$Z[, 2] >= dead$lower[2] & aies$Z[, 2] <= dead$upper[2]))
+  expect_equal(anyDuplicated(as.data.frame(aies$Z)), 0L)
+  expect_message(
+    suppressWarnings(Specs_help("AIES", data, Lowlander = dead)),
+    "uniform spread through the Lowlander box"
+  )
+
+  demc <- suppressWarnings(suppressMessages(
+    Specs_help("DEMC", data, Lowlander = dead, Iterations = 20, Thinning = 1)))
+  expect_false(is.null(demc$Z))
+  expect_equal(dim(demc$Z), c(21, 2, demc$Nc))
+  expect_true(all(demc$Z[, 1, ] >= dead$lower[1] &
+                  demc$Z[, 1, ] <= dead$upper[1]))
+
+  # A usable Lowlander still seeds from the kept samples, not the fallback.
+  good <- Specs_help("AIES", data, Lowlander = lowlander_fixture())
+  expect_true(all(good$Z[, 1] %in% lowlander_fixture()$latin_mod[, 1]))
+
+  # No Lowlander at all: unchanged behaviour (NULL, LaplacesDemon decides).
+  expect_null(Specs_help("AIES", data)$Z)
+})
+
 test_that("Specs_help sizes the RJ template to the parameter count", {
   data <- list(parm.names = c("first", "second", "third"))
   specs <- suppressMessages(Specs_help("RJ", data))

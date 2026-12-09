@@ -147,6 +147,13 @@ not the best one, since \code{LaplacesDemon} stops if \code{SIV} coincides with
 \emph{offset} grids scaled to each parameter's own plausible width, rather than
 \code{LaplacesDemon}'s fixed \code{seq(-0.1, 0.1)}.
 }
+
+If the Lowlander object is present but its kept samples are unusable (for
+example every kept output is non-finite), \option{AIES} and \option{DEMC} do
+not fall back to \code{GIV}: \code{Z} is instead filled with distinct walkers
+spread evenly through the Lowlander plausible box, with a message noting
+that these points are in-bounds but not likelihood-verified. Without any
+Lowlander object, \code{Z} stays \code{NULL} as before.
 }
 
 \subsection{A good \code{Z} cannot rescue a bad \code{Initial.Values}}{

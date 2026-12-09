@@ -93,9 +93,40 @@ Specs_help = function(..., Algorithm = 'DRAM', Data = NULL, Lowlander = NULL,
   # With no Lowlander object these stay NULL and LaplacesDemon falls back to
   # GIV(), its own blind guesser; that is the pre-existing behaviour and is not
   # worth warning about.
+  # Last-resort walkers spread through the Lowlander plausible box. Used when
+  # the kept samples are unusable (e.g. a hand-edited object, or every kept
+  # output non-finite): GIV() probes Normals with means in [-100, 100] and
+  # gives up on restricted likelihoods, leaving walkers stacked at NA and a
+  # cryptic "NAs are not allowed in subscripted assignments" abort. Even an
+  # unverified spread through the shrunk box is strictly better than that.
+  .Zfallback = function(Nc) {
+    lo = Lowlander$lower; hi = Lowlander$upper
+    if (is.null(lo) || is.null(hi) || is.null(Npar) ||
+        length(lo) != Npar || length(hi) != Npar ||
+        any(!is.finite(lo)) || any(!is.finite(hi)) || any(lo >= hi)) {
+      return(NULL)
+    }
+    message(Algorithm, ': kept Lowlander samples unusable; seeding Z with a ',
+            'uniform spread through the Lowlander box instead of GIV(). ',
+            'These points are in-bounds but not likelihood-verified.')
+    # Evenly-spaced quantile ranks per dimension, offset per walker so no two
+    # walkers coincide (the AIES stretch move divides by walker differences).
+    Z = matrix(NA_real_, nrow = Nc, ncol = Npar)
+    for (i in seq_len(Nc)) {
+      u = ((seq_len(Npar) + i) / (Npar + Nc + 1)) %% 1
+      Z[i, ] = lo + u * (hi - lo)
+    }
+    if (!is.null(Data$parm.names) && length(Data$parm.names) == Npar) {
+      colnames(Z) = Data$parm.names
+    }
+    Z
+  }
   .Zmatrix = function(Nc) {
     if (is.null(Lowlander)) return(NULL)
     Z = Lowlander_Z(Lowlander, N = Nc, parm.names = Data$parm.names)
+    if (is.null(Z)) {
+      Z = .Zfallback(Nc)
+    }
     if (is.null(Z)) {
       message(paste0(Algorithm, ': no usable Z could be built from the Lowlander ',
                      'object; LaplacesDemon will fall back to GIV(), which often ',
@@ -222,9 +253,15 @@ Specs_help = function(..., Algorithm = 'DRAM', Data = NULL, Lowlander = NULL,
         message('DEMC: pass a Lowlander object to seed Z with in-bounds samples; ',
                 'leaving Z = NULL so LaplacesDemon falls back to GIV().')
       } else if (is.null(pool)) {
-        message('DEMC: no usable Lowlander samples; Z = NULL, LaplacesDemon ',
-                'will fall back to GIV().')
-      } else {
+        # Same last resort as AIES: spread walkers through the plausible box
+        # rather than let GIV() fail on a restricted likelihood.
+        pool = .Zfallback(max(.z_rows(Iterations, Thinning), Nc))
+        if (is.null(pool)) {
+          message('DEMC: no usable Lowlander samples; Z = NULL, LaplacesDemon ',
+                  'will fall back to GIV().')
+        }
+      }
+      if (!is.null(pool)) {
         # Each chain gets its own history of plausible samples. LaplacesDemon
         # proposes gamma * (Z[r1,,s1] - Z[r2,,s2]) from these rows, so they all
         # need to be usable. Note it first overwrites Z[1,,1] with the value

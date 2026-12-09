@@ -21,6 +21,16 @@
   Nsamp or pcut") did not say by how much.
 * Fixed a duplicated `likefunc`/`Data` argument in the `Lowlander()`
   help-page example, which errored if run as written.
+* `Specs_help()` no longer leaves `Z = NULL` for AIES/DEMC when a
+  supplied Lowlander object has no usable kept samples (e.g. every kept
+  output non-finite). Previously LaplacesDemon then fell back to its
+  `GIV()` generator, which probes Normals with means in [-100, 100],
+  gives up on restricted likelihoods, and aborts with the opaque "NAs
+  are not allowed in subscripted assignments". The fallback now spreads
+  distinct walkers evenly through the Lowlander plausible box (with a
+  message noting these points are in-bounds but not likelihood-
+  verified). A usable Lowlander still seeds from the kept samples, and
+  no Lowlander at all still leaves `Z = NULL` as before.
 
 ## New features
 
